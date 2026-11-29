@@ -1,4 +1,5 @@
 {
+  lib,
   pkgs,
   ...
 }:
@@ -9,7 +10,17 @@
   services.ollama = {
     enable = true;
     host = "0.0.0.0";
-    package = pkgs.ollama-cuda;
+    # Temporary (2026-11-29): ollama 0.40.18's CUDA 13 build includes nvml.h, but nixpkgs'
+    # merged CUDA toolkit for it leaves out cuda_nvml_dev ("fatal error: nvml.h: No such file").
+    # The guard skips this once nixpkgs adds it; drop the override then.
+    package = pkgs.ollama-cuda.overrideAttrs (old: {
+      buildInputs =
+        (old.buildInputs or [ ])
+        ++ lib.optional (
+          lib.versionAtLeast old.version "0.40.18"
+          && !(lib.elem pkgs.cudaPackages.cuda_nvml_dev (old.buildInputs or [ ]))
+        ) pkgs.cudaPackages.cuda_nvml_dev;
+    });
     # Pulled at every start if missing (Karakeep's gemma2:2b and llava were pulled by hand).
     # qwen3:4b-instruct: Home Assistant's fallback conversation agent (no thinking mode, so
     # spoken answers come fast). Needs tool calling for Assist to control devices, which
