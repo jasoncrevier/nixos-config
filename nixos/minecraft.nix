@@ -30,6 +30,9 @@
     motd=$(cat ${config.sops.secrets.minecraft_motd.path})
     sed -i "s|^motd=.*|motd=$motd|" server.properties
   '';
+  # gnused 4.10's `sed -i` calls fchown on its temp file, which the module's syscall
+  # allowlist leaves out, so the preStart above died with SIGSYS (2026-11-30)
+  systemd.services.minecraft-server.serviceConfig.SystemCallFilter = [ "fchown" ];
 
   services.minecraft-server = {
     enable = true;

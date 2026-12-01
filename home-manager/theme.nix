@@ -26,9 +26,13 @@
       rofi.enable = false;
     }
 
-    # Home Manager removed programs.wayprompt (nixpkgs dropped the package), but Stylix's
-    # wayprompt target still sets it, which fails an assertion (nix-community/stylix#2556).
-    # Guarded so this keeps evaluating once Stylix removes the target too.
-    (lib.optionalAttrs (options.stylix.targets ? wayprompt) { wayprompt.enable = false; })
+    # Home Manager removed programs.wayprompt (nixpkgs dropped the package), but older
+    # Stylix's wayprompt target still sets it, which fails an assertion (nix-community/stylix#2556).
+    # Stylix removed the target on 2026-11-22 (mkRemovedOptionModule, which hides the option and
+    # fails if it's set), so only set it while the option is still a real one.
+    # Drop this block once the lock has Stylix ≥ 2026-11-22 everywhere.
+    (lib.optionalAttrs ((options.stylix.targets.wayprompt.enable.visible or true) != false) {
+      wayprompt.enable = false;
+    })
   ];
 }

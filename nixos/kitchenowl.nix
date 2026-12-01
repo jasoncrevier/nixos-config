@@ -27,7 +27,7 @@
   # Published on grunt's Tailscale IP only. Podman's port publishing bypasses nixos-fw,
   # so the bind address is what keeps it off the LAN; no allowedTCPPorts entry needed.
   virtualisation.oci-containers.containers."kitchenowl" = {
-    image = "docker.io/tombursch/kitchenowl:v0.8.1";
+    image = "docker.io/tombursch/kitchenowl:v0.9.1";
     volumes = [
       "/var/lib/kitchenowl:/data:rw"
     ];

@@ -16,12 +16,13 @@
     servers.knight = {
       enable = true;
       # see https://github.com/rhasspy/rhasspy3/blob/master/programs/asr/faster-whisper/script/download.py
-      # small-int8 instead of base-int8: noticeably fewer misheard commands, still fast on
-      # the GPU (well under 1 GB of VRAM next to Ollama). medium-int8 if it still mishears.
+      # small-int8 instead of base-int8: noticeably fewer misheard commands. medium-int8 if
+      # it still mishears. On the CPU (16 threads) so its ~0.8 GB stays off the 1660 Ti's
+      # VRAM, which games on the TV session need; back to "cuda" if replies get too slow.
       model = "small-int8";
       language = "en";
       uri = "tcp://0.0.0.0:10300";
-      device = "cuda";
+      device = "cpu";
     };
   };
 

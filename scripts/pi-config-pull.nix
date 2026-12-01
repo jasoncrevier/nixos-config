@@ -4,8 +4,8 @@
 #
 #   octoprint      ~/.octoprint (settings, plugins, users; not uploads, timelapses or logs)
 #                  and Klipper's printer.cfg, its dated copies and Moonraker's database
-#   orangepizero3  ~/cloudflared (compose.yml and the tunnel tokens in .env), and Nginx
-#                  Proxy Manager's /data (minus logs) and /etc/letsencrypt
+#   orangepizero3  ~/cloudflared (compose.yml and the tunnel tokens in .env)
+#                  (Nginx Proxy Manager moved to grunt 2026-11-24, where restic covers it)
 #   orangepihole   a Pi-hole v6 Teleporter archive (pihole.toml with the local DNS records,
 #                  gravity.db with lists, groups and clients); not the query log
 #
@@ -14,8 +14,8 @@
 #
 # octoprint:
 #   from="100.123.35.99",restrict,command="tar -czf - -C /home/jason --exclude=.octoprint/uploads --exclude=.octoprint/timelapse --exclude=.octoprint/logs --exclude=.octoprint/generated .octoprint printer_data/config printer_data/database; test $? -le 1" ssh-ed25519 AAAA… nix-server-pi-config-pull
-# orangepizero3 (the word after the host picks the archive):
-#   from="100.123.35.99",restrict,command="case \"$SSH_ORIGINAL_COMMAND\" in npm) docker exec nginx_proxy_manager tar -czf - -C / --exclude=data/logs data etc/letsencrypt;; *) tar -czf - -C /home/jason cloudflared;; esac; test $? -le 1" ssh-ed25519 AAAA… nix-server-pi-config-pull
+# orangepizero3:
+#   from="100.123.35.99",restrict,command="tar -czf - -C /home/jason cloudflared; test $? -le 1" ssh-ed25519 AAAA… nix-server-pi-config-pull
 # orangepihole (Pi-hole's files are pihole:pihole 0640, so it goes through sudo; the sudoers
 # rule allows this one script with no arguments, and the script never passes a file to
 # `pihole-FTL --teleporter`, which would import it):
@@ -23,8 +23,8 @@
 #   /etc/sudoers.d/pihole-teleporter: jason ALL=(root) NOPASSWD: /usr/local/sbin/pihole-teleporter-export ""
 #   /usr/local/sbin/pihole-teleporter-export: makes the archive in a temp dir, tar.gz's it to stdout
 #
-# `test $? -le 1`: tar exits 1 when a file changes while it reads it (OctoPrint's and NPM's
-# live files), and the archive is still whole. To restore, copy files back from the snapshot;
+# `test $? -le 1`: tar exits 1 when a file changes while it reads it (OctoPrint's live
+# files), and the archive is still whole. To restore, copy files back from the snapshot;
 # for Pi-hole, import the .zip in its web UI (Settings → Teleporter) or with
 # `sudo pihole-FTL --teleporter <file>`.
 
@@ -40,7 +40,6 @@ let
   pulls = [
     "octoprint 100.68.145.116 config"
     "orangepizero3 100.83.188.65 cloudflared"
-    "orangepizero3 100.83.188.65 npm"
     "orangepihole 100.119.8.122 teleporter"
   ];
 
