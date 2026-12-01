@@ -31,7 +31,7 @@
 
 buildDotnetModule (finalAttrs: {
   pname = "amplitude-soundboard";
-  version = "2.13.1";
+  version = "2.16.0";
 
   dotnet-sdk = dotnet-sdk_10;
 
@@ -128,6 +128,7 @@ buildDotnetModule (finalAttrs: {
         "Player"
       ];
       terminal = false;
+      startupWMClass = "amplitude_soundboard";
     })
   ];
 
