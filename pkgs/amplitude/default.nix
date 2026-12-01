@@ -39,7 +39,7 @@ buildDotnetModule (finalAttrs: {
     owner = "dan0v";
     repo = "AmplitudeSoundboard";
     tag = finalAttrs.version;
-    hash = "sha256-VRWa1jL23wlGU1Q/C1gOz9ycuOOCOV/oeU9/NJGALVU=";
+    hash = "sha256-cAOc9lGo1QUVpFQg/g32GYrZ+RYPODRDkIbLOpreF9A=";
   };
 
   projectFile = "AmplitudeSoundboard.csproj";
