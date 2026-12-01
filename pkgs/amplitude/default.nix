@@ -27,6 +27,8 @@
   libXrender,
   libXt,
   libXtst,
+  libinput,
+  wayland,
 }:
 
 buildDotnetModule (finalAttrs: {
@@ -41,6 +43,10 @@ buildDotnetModule (finalAttrs: {
     tag = finalAttrs.version;
     hash = "sha256-cAOc9lGo1QUVpFQg/g32GYrZ+RYPODRDkIbLOpreF9A=";
   };
+
+  postPatch = ''
+    rm nuget.config
+  '';
 
   projectFile = "AmplitudeSoundboard.csproj";
   nugetDeps = ./deps.json;
@@ -68,6 +74,8 @@ buildDotnetModule (finalAttrs: {
     libXrender
     libXt
     libXtst
+    libinput
+    wayland
   ];
 
   executables = [ "amplitude_soundboard" ];
