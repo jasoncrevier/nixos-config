@@ -15,11 +15,11 @@
 
 let
   pname = "actual-desktop";
-  version = "26.11.0";
+  version = "26.12.0";
 
   src = fetchurl {
     url = "https://github.com/actualbudget/actual/releases/download/v${version}/Actual-linux-x86_64.AppImage";
-    hash = "sha256-zE1VWoveb3Sj3Q60wN2pwT1E1pgGh0hh1ZW1Hh5LIIA=";
+    hash = "sha256-m6w9qasvkhqSVc+rGsMQ+2sww6iGSPM+XN1KKbB4jf0=";
   };
 
   appimageContents = appimageTools.extractType2 { inherit pname version src; };
@@ -34,9 +34,11 @@ appimageTools.wrapType2 {
     cp -r ${appimageContents}/usr/share/icons $out/share/
 
     # Run natively on Wayland when NIXOS_OZONE_WL is set, like nixpkgs' Electron apps.
+    # Same colour fix as VS Code and Claude Desktop: skip Chromium's Wayland colour management.
     source "${makeWrapper}/nix-support/setup-hook"
     wrapProgram $out/bin/actual-desktop \
-      --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true}}"
+      --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true}}" \
+      --add-flags "--disable-features=WaylandWpColorManagerV1"
   '';
 
   meta = {
