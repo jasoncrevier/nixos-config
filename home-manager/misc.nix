@@ -10,6 +10,7 @@ in
 {
   home.packages = with pkgs; [
     restic-b2-rollback
+    (callPackage ../pkgs/actual-desktop.nix { })
     bitwarden-desktop
     chromium
     (pkgs.feishin.overrideAttrs (oldAttrs: {
