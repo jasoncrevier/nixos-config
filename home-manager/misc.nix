@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ pkgs, lib, ... }:
 
 let
   # Puts a backup host's B2 bucket back to how it was before an attack (see nixos/backups.nix)
@@ -32,5 +32,26 @@ in
   # Same colour fix as VS Code: stay on Wayland but skip Chromium's colour management.
   xdg.configFile."claude-desktop-flags.conf".text = ''
     --disable-features=WaylandWpColorManagerV1
+  '';
+
+  # Tuta's "integrate into desktop" writes its own launcher in ~/.local/share/applications that
+  # runs the raw AppImage binary, which can't start outside the Nix wrapper ("won't launch"),
+  # and hides the Nix launcher. Listing that binary in Tuta's own opt-out file stops the prompt;
+  # the activation below clears any launcher and icons it already wrote.
+  xdg.configFile."tuta_integration/no_integration".text =
+    let
+      tuta = pkgs.tutanota-desktop;
+      extracted = pkgs.appimageTools.extract { inherit (tuta) pname version src; };
+    in
+    "${extracted}/tutanota-desktop\n";
+
+  home.activation.removeTutaSelfIntegration = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    for f in "$HOME/.local/share/applications/tutanota-desktop.desktop" \
+             "$HOME/.local/share/icons/hicolor/64x64/apps/tutanota-desktop.png" \
+             "$HOME/.local/share/icons/hicolor/512x512/apps/tutanota-desktop.png"; do
+      if [ -f "$f" ] && [ ! -L "$f" ]; then
+        run rm -f $VERBOSE_ARG "$f"
+      fi
+    done
   '';
 }
