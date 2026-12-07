@@ -1,4 +1,4 @@
-{ ... }:
+{ pkgs, ... }:
 
 {
   boot.kernelParams = [
@@ -12,11 +12,14 @@
     options snd-virmidi midi_devs=2
   '';
 
+  # No global JACK emulation (services.pipewire.jack.enable is deprecated): Bitwig and REAPER
+  # talk to ALSA/PipeWire directly. Start any JACK-only app with `pw-jack <app>` instead.
+  environment.systemPackages = [ pkgs.pipewire.jack ];
+
   services.pipewire = {
     enable = true;
     alsa.enable = true;
     pulse.enable = true;
-    jack.enable = true;
 
     extraConfig.pipewire = {
       "10-clock-rate" = {
