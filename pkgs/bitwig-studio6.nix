@@ -9,7 +9,9 @@
   freetype,
   gdk-pixbuf,
   glib,
+  graphene,
   gtk3,
+  gtk4,
   harfbuzz,
   lcms,
   lib,
@@ -38,12 +40,12 @@
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "bitwig-studio6";
-  version = "6.1";
+  version = "6.2%20Beta%201";
 
   src = fetchurl {
     name = "bitwig-studio-${finalAttrs.version}.deb";
     url = "https://www.bitwig.com/dl/Bitwig%20Studio/${finalAttrs.version}/installer_linux";
-    hash = "sha256-dJbwn8JNHuSZ/lKQV4zoSbbthDdHl4J7hhmOZ5AdA2M=";
+    hash = "sha256-vwbQDVgh5+Lge2um2iLgli3CUok8sRA9ofmpeHkPl2E=";
   };
 
   strictDeps = true;
@@ -61,7 +63,9 @@ stdenv.mkDerivation (finalAttrs: {
     freetype
     gdk-pixbuf
     glib
+    graphene
     gtk3
+    gtk4
     harfbuzz
     lcms
     libglvnd

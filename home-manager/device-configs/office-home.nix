@@ -1,4 +1,4 @@
-{ inputs, config, ... }:
+{ inputs, config, pkgs, ... }:
 
 {
   imports = [
@@ -35,6 +35,23 @@
     icon = "${config.programs.battlenet-umu.prefix}/drive_c/proton_shortcuts/icons/256x256/apps/1AC2_Battle.net Launcher.0.png";
     categories = [ "Game" ];
     settings.StartupWMClass = "battle.net.exe";
+  };
+
+  # Start Steam at login minimized to the tray. Declared here because Steam's own
+  # "run at startup" setting symlinks the read-only app-menu entry into
+  # ~/.config/autostart, so KDE can't edit it. The app-menu launcher is unchanged.
+  xdg.autostart = {
+    enable = true;
+    entries = [
+      "${
+        pkgs.makeDesktopItem {
+          name = "steam";
+          desktopName = "Steam";
+          exec = "steam -silent %U";
+          icon = "steam";
+        }
+      }/share/applications/steam.desktop"
+    ];
   };
 
   programs.plasma = {

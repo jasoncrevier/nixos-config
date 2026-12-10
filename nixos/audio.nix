@@ -16,6 +16,10 @@
   # talk to ALSA/PipeWire directly. Start any JACK-only app with `pw-jack <app>` instead.
   environment.systemPackages = [ pkgs.pipewire.jack ];
 
+  # Lets PipeWire's data-loop thread get realtime priority (it asks rtkit when it can't set it itself).
+  # Without it Bitwig's Config Check reports PipeWire's audio thread as an ordinary thread.
+  security.rtkit.enable = true;
+
   services.pipewire = {
     enable = true;
     alsa.enable = true;

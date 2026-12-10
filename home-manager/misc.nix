@@ -36,22 +36,32 @@ in
 
   # Tuta's "integrate into desktop" writes its own launcher in ~/.local/share/applications that
   # runs the raw AppImage binary, which can't start outside the Nix wrapper ("won't launch"),
-  # and hides the Nix launcher. Listing that binary in Tuta's own opt-out file stops the prompt;
-  # the activation below clears any launcher and icons it already wrote.
-  xdg.configFile."tuta_integration/no_integration".text =
+  # and hides the Nix launcher. Listing that binary in Tuta's own opt-out file stops the prompt.
+  # The file must be a plain writable file: Tuta only counts it if it can write to it, so a
+  # home-manager symlink into the read-only store makes it ask again and crash on saving.
+  # The activation also clears any launcher and icons Tuta already wrote.
+  home.activation.tutaNoIntegration =
     let
       tuta = pkgs.tutanota-desktop;
       extracted = pkgs.appimageTools.extract { inherit (tuta) pname version src; };
+      binary = "${extracted}/tutanota-desktop";
     in
-    "${extracted}/tutanota-desktop\n";
-
-  home.activation.removeTutaSelfIntegration = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    for f in "$HOME/.local/share/applications/tutanota-desktop.desktop" \
-             "$HOME/.local/share/icons/hicolor/64x64/apps/tutanota-desktop.png" \
-             "$HOME/.local/share/icons/hicolor/512x512/apps/tutanota-desktop.png"; do
-      if [ -f "$f" ] && [ ! -L "$f" ]; then
-        run rm -f $VERBOSE_ARG "$f"
+    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      optout="''${XDG_CONFIG_HOME:-$HOME/.config}/tuta_integration/no_integration"
+      if [ -L "$optout" ]; then
+        run rm -f $VERBOSE_ARG "$optout"
       fi
-    done
-  '';
+      run mkdir -p "$(dirname "$optout")"
+      if ! grep -qxF ${lib.escapeShellArg binary} "$optout" 2>/dev/null; then
+        run sh -c 'echo "$1" >> "$2"' _ ${lib.escapeShellArg binary} "$optout"
+      fi
+
+      for f in "$HOME/.local/share/applications/tutanota-desktop.desktop" \
+               "$HOME/.local/share/icons/hicolor/64x64/apps/tutanota-desktop.png" \
+               "$HOME/.local/share/icons/hicolor/512x512/apps/tutanota-desktop.png"; do
+        if [ -f "$f" ] && [ ! -L "$f" ]; then
+          run rm -f $VERBOSE_ARG "$f"
+        fi
+      done
+    '';
 }
