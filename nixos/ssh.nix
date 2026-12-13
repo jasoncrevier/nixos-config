@@ -23,6 +23,8 @@
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOM3I5nkJqOFe2vlsQtmT6MoctIsLlZVRDIPB4LeKfgS jason@office"
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIZJfNFW+qEo/nSTjHW5lilVhlXZVygLWV4mutgjBqJm jason@thinkpad"
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICJ6887zCpsope4o9eCOouFwW/EZmcdiXKO/2QZb554r jason@surface"
+    # Phone (Termux on GrapheneOS); private key stays on the phone, passphrase-protected
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAgJ8mCVTbwhof0laUDvpe7NXbo0yUcCCLckbCgTxVrT jason@phone"
   ];
 
   # Host keys of every machine, so SSH (including root's, for remote builds) trusts them without prompting
