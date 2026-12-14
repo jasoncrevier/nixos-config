@@ -27,8 +27,10 @@ let
       TOKEN=$(cat "${ntfyTokenFile}")
       URL=$(cat "${ntfyUrlFile}")
 
+      # Retries for about 15 minutes, in case the failure was the network going down
       journalctl --unit "$UNIT" --lines 15 --no-pager --output cat \
         | curl --fail --silent --show-error \
+            --connect-timeout 30 --retry 10 --retry-delay 60 --retry-all-errors \
             -H "Authorization: Bearer $TOKEN" \
             -H "Title: ${host}: $UNIT failed" \
             -H "Tags: rotating_light" \
