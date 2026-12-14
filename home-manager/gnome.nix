@@ -3,6 +3,7 @@
 {
   home.packages = with pkgs; [
     gnome-tweaks
+    gnomeExtensions.appindicator
     gnomeExtensions.just-perfection
     gnomeExtensions.nothing-to-say
     gnomeExtensions.pop-shell
@@ -16,6 +17,7 @@
         "user-theme@gnome-shell-extensions.gcampax.github.com"
         "just-perfection-desktop@just-perfection"
         "nothing-to-say@extensions.gnome.wouter.bolsterl.ee"
+        "appindicatorsupport@rgcjonas.gmail.com"
       ];
       favorite-apps = [
         "org.gnome.Nautilus.desktop"
