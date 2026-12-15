@@ -117,11 +117,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797164991,
-        "narHash": "sha256-xQQ5nCZLUKKH3TXsWzq2PXqqVWF3uBDE6pZbG3ewpws=",
+        "lastModified": 1797294967,
+        "narHash": "sha256-WmcHMRin6MqO2G+6VTkzKv5KaJIyOBK0uXtn93TvV9c=",
         "owner": "patrickjaja",
         "repo": "claude-desktop-extra",
-        "rev": "f67211e3bbce47d46afda85216be92bc16aaeabc",
+        "rev": "86c7d2b0db1117858830941d1b7a33b9b10f5693",
         "type": "github"
       },
       "original": {
