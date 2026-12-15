@@ -40,7 +40,9 @@ let
 
       work=$(mktemp -d)
       trap 'rm -rf "$work"' EXIT
-      git clone --quiet --depth 1 "https://github.com/${repo}.git" "$work/repo"
+      # Exit 75 (EX_TEMPFAIL) means "couldn't reach the network": fleet-update retries on it,
+      # but not on a failed build, which would only fail again
+      git clone --quiet --depth 1 "https://github.com/${repo}.git" "$work/repo" || exit 75
       cd "$work/repo"
 
       # The linux-plugins input is a folder in the workstations' Nextcloud, which nix-server
@@ -49,7 +51,7 @@ let
       if $update; then
         echo "Updating flake.lock"
         mapfile -t inputs < <(jq -r '.nodes.root.inputs | keys[]' flake.lock | grep -vx linux-plugins)
-        nix flake update "''${inputs[@]}"
+        nix flake update "''${inputs[@]}" || exit 75
       fi
 
       plugins=$(nix-store --print-fixed-path --recursive sha256 \
@@ -186,10 +188,23 @@ in
       startAt = "04:00";
     };
 
-    # By hand: the upgrade alias
-    fleet-update = fleetService "Update flake.lock, and push it if every host builds" "--update" // {
-      startAt = "Sun 02:00";
-    };
+    # By hand: the upgrade alias. Sunday 05:00: the home connection has dropped around 02:00
+    # on Sunday nights, and this is clear of restic (03:00); the 04:00 prebuild holds the
+    # lock until it's done, so the two still take turns.
+    fleet-update = lib.mkMerge [
+      (fleetService "Update flake.lock, and push it if every host builds" "--update")
+      {
+        startAt = "Sun 05:00";
+        # Try again in 30 minutes if GitHub or the inputs were unreachable (exit 75), three tries
+        # in all; a failed build doesn't retry. The ntfy alert only goes out once it gives up.
+        serviceConfig = {
+          RestartForceExitStatus = 75;
+          RestartSec = "30min";
+        };
+        startLimitIntervalSec = 2 * 60 * 60;
+        startLimitBurst = 3;
+      }
+    ];
   };
 
   # Catch up after boot if nix-server was off at the scheduled time
