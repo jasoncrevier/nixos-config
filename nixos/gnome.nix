@@ -50,9 +50,19 @@
         "gsconnect@andyholmes.github.io" = "gsconnect";
       };
 
+  # Stylix sets Qt's platform theme to "gnome" (QGnomePlatform) here, and Qt apps under it
+  # never register a tray icon, so Nextcloud and Syncthing Tray were missing from the
+  # AppIndicator tray. Keep the Adwaita dark style but use Qt's own GTK3 platform theme.
+  stylix.targets.qt.enable = false;
+  qt = {
+    enable = true;
+    style = "adwaita-dark";
+  };
+
   # Global patch -- using to fix blurry electron apps when using fractional scaling
   environment.sessionVariables = {
     NIXOS_OZONE_WL = "1";
+    QT_QPA_PLATFORMTHEME = "gtk3";
   };
 
 }
