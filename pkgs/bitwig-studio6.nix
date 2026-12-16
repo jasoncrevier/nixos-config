@@ -1,161 +1,28 @@
+# Bitwig Studio beta: the nixpkgs package with a newer installer swapped in.
+# Everything else (dependencies, wrapper, meta) follows nixpkgs on each flake.lock update.
+# When nixpkgs ships this version as stable, drop this file and use pkgs.bitwig-studio6.
 {
-  alsa-lib,
-  atk,
-  autoPatchelfHook,
-  bubblewrap,
-  cairo,
-  dpkg,
+  bitwig-studio6,
   fetchurl,
-  freetype,
-  gdk-pixbuf,
-  glib,
   graphene,
-  gtk3,
   gtk4,
-  harfbuzz,
-  lcms,
-  lib,
-  libglvnd,
-  libjack2,
-  libjpeg8,
-  libnghttp2,
-  libudev-zero,
-  libx11,
-  libxcb,
-  libxcb-util,
-  libxcb-wm,
-  libxcursor,
-  libxkbcommon,
-  libxtst,
-  makeBinaryWrapper,
-  pango,
-  pipewire,
-  stdenv,
-  vulkan-loader,
-  wrapGAppsHook3,
-  writeShellScript,
-  xcb-imdkit,
-  zlib,
 }:
 
-stdenv.mkDerivation (finalAttrs: {
-  pname = "bitwig-studio6";
-  version = "6.2%20Beta%201";
+bitwig-studio6.overrideAttrs (
+  finalAttrs: old: {
+    version = "6.2-beta.2";
 
-  src = fetchurl {
-    name = "bitwig-studio-${finalAttrs.version}.deb";
-    url = "https://www.bitwig.com/dl/Bitwig%20Studio/${finalAttrs.version}/installer_linux";
-    hash = "sha256-vwbQDVgh5+Lge2um2iLgli3CUok8sRA9ofmpeHkPl2E=";
-  };
+    src = fetchurl {
+      name = "bitwig-studio-${finalAttrs.version}.deb";
+      # The URL spells the version Bitwig's way: "6.2%20Beta%202".
+      url = "https://www.bitwig.com/dl/Bitwig%20Studio/6.2%20Beta%202/installer_linux";
+      hash = "sha256-IEqVqUteqFNQ2swbsMbTHEi/MK42lapkDfSDXW3Xpoo=";
+    };
 
-  strictDeps = true;
-
-  nativeBuildInputs = [
-    autoPatchelfHook
-    dpkg
-    makeBinaryWrapper
-    wrapGAppsHook3
-  ];
-
-  buildInputs = [
-    atk
-    cairo
-    freetype
-    gdk-pixbuf
-    glib
-    graphene
-    gtk3
-    gtk4
-    harfbuzz
-    lcms
-    libglvnd
-    (lib.getLib stdenv.cc.cc)
-    libjack2
-    libjpeg8
-    libnghttp2
-    libudev-zero
-    libx11
-    libxcb
-    libxcb-util
-    libxcb-wm
-    libxcursor
-    libxkbcommon
-    libxtst
-    pango
-    pipewire
-    vulkan-loader
-    xcb-imdkit
-    zlib
-    alsa-lib
-  ];
-
-  dontWrapGApps = true; # we only want $gappsWrapperArgs here
-
-  installPhase = ''
-    runHook preInstall
-
-    mkdir "$out"
-    cp -r usr/share "$out"
-    cp -r opt/bitwig-studio "$out"/libexec
-
-    # Bitwig includes a copy of libxcb-imdkit.
-    # Removing it will force it to use our version.
-    rm "$out"/libexec/lib/bitwig-studio/libxcb-imdkit.so.1
-
-    runHook postInstall
-  '';
-
-  postFixup =
-    let
-      wrapper = writeShellScript "bitwig-studio" ''
-        set -e
-
-        currentDir="$(cd "$(dirname "$0")" && pwd)"
-        outDir="$(cd "$currentDir/.." && pwd)"
-
-        TMPDIR="$(mktemp --directory)"
-        cp -r "$outDir"/libexec/resources/VampTransforms "$TMPDIR"
-        chmod -R u+w "$TMPDIR/VampTransforms"
-
-        bwrap \
-          --bind / / \
-          --bind "$TMPDIR"/VampTransforms "$outDir"/libexec/resources/VampTransforms \
-          --dev-bind /dev /dev \
-          "$outDir"/libexec/bitwig-studio \
-          || true
-
-        rm -rf "$TMPDIR"
-      '';
-    in
-    ''
-      for e in "$out"/libexec/bin/*gtk*; do
-        if [ -f "$e" ] && [ -x "$e" ]; then
-          wrapProgram "$e" "''${gappsWrapperArgs[@]}"
-        fi
-      done
-
-      install -D ${wrapper} "$out"/bin/bitwig-studio
-      wrapProgram "$out"/bin/bitwig-studio \
-        --prefix PATH : ${lib.makeBinPath [ bubblewrap ]}
-    '';
-
-  meta = {
-    description = "Digital audio workstation";
-    longDescription = ''
-      Bitwig Studio is a multi-platform music-creation system for
-      production, performance and DJing, with a focus on flexible
-      editing tools and a super-fast workflow.
-    '';
-    homepage = "https://www.bitwig.com/";
-    license = lib.licenses.unfree;
-    platforms = [ "x86_64-linux" ];
-    maintainers = with lib.maintainers; [
-      bfortz
-      eleina
-      michalrus
-      mrVanDalo
+    # 6.2 links against GTK 4; nixpkgs (still on 6.1) doesn't list these yet.
+    buildInputs = old.buildInputs ++ [
+      graphene
+      gtk4
     ];
-    sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
-    mainProgram = "bitwig-studio";
-  };
-})
+  }
+)

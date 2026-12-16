@@ -13,12 +13,14 @@ in
     (callPackage ../pkgs/actual-desktop.nix { })
     bitwarden-desktop
     chromium
-    (pkgs.feishin.overrideAttrs (oldAttrs: {
-      nativeBuildInputs = (oldAttrs.nativeBuildInputs or [ ]) ++ [ pkgs.makeWrapper ];
-      postFixup = (oldAttrs.postFixup or "") + ''
+    (pkgs.symlinkJoin {
+      name = "feishin";
+      paths = [ pkgs.feishin ];
+      nativeBuildInputs = [ pkgs.makeWrapper ];
+      postBuild = ''
         wrapProgram $out/bin/feishin --add-flags "--ozone-platform=x11"
       '';
-    }))
+    })
     heynote
     kdePackages.kasts
     micro
