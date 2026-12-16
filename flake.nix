@@ -38,10 +38,6 @@
       url = "git+https://codeberg.org/cmooon/kosync";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    battlenet-umu = {
-      url = "github:jacobjdowning/battlenet-umu";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
     # Claude desktop app (unofficial Linux build), installed in nixos/workstation.nix
     claude-desktop = {
       url = "github:patrickjaja/claude-desktop-extra";
