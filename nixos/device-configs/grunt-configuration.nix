@@ -15,6 +15,7 @@
     ../binary-cache.nix
     ../homebox.nix
     ../kitchenowl.nix
+    ../kitchenowl-mcp.nix
     ../kosync.nix
     ../music-assistant.nix
     ../navidrome.nix
@@ -56,6 +57,7 @@
     "navidrome-listenbrainz-sync"
     "podman-nginx-proxy-manager"
     "podman-kitchenowl"
+    "podman-kitchenowl-mcp"
     "podman-wallabag-db"
     "podman-wallabag-redis"
     "podman-wallabag-wallabag"
