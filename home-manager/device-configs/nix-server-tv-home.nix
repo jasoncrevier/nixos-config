@@ -22,15 +22,23 @@ let
   # full-screen Chrome app window. Crave builds it once per platform host. The Fire TV
   # build takes Esc as Back (what the remote's Back is mapped to) and falls back
   # cleanly without its native bridge; the LG build only knows webOS's Back key, and
-  # the Xbox and Samsung builds lean on their own platform APIs. Keep Chrome's own
-  # user agent: the player picks DRM from it, and an Xbox or Fire TV one would ask for
-  # PlayReady or hardware Widevine. Chrome rather than Chromium because it ships
-  # Widevine (software L3 on Linux, so expect about 720p). Its own profile keeps the
-  # Crave sign-in separate. --start-fullscreen rather than --kiosk, which can't be
-  # exited.
+  # the Xbox and Samsung builds lean on their own platform APIs. The user agent is
+  # Chrome's own plus " WPE": the Jasper player only builds its TV controls (and their
+  # d-pad handling) when the UA names a TV platform, and with a desktop UA the overlay
+  # never mounts, so arrows/OK do nothing during playback. WPE (Comcast's TV browser)
+  # picks a stream profile that still plays with Chrome's Widevine; Kepler (Fire TV
+  # Vega) picks one that fails with [3001/6001], a DRM system Chrome lacks (both tested
+  # 2026-12-17; the other markers are Xbox, PS5, webOS, Tizen). Chrome rather than
+  # Chromium because it ships Widevine (software L3 on Linux, so expect about 720p). Its own
+  # profile keeps the Crave sign-in separate. --start-fullscreen rather than --kiosk,
+  # which can't be exited.
+  # The player reads keydown keyCodes (Play/Pause 179, RW/FF 227/228, PgUp/PgDn skip;
+  # arrows/OK drive the on-screen controls). Plasma's global Media Play shortcut takes
+  # the remote's Play/Pause, so Crave is controlled with d-pad/OK on purpose (2026-12-17).
   crave = pkgs.writeShellScriptBin "crave" ''
     exec ${pkgs.google-chrome}/bin/google-chrome-stable \
       --app=https://crave.firetv.bellmedia.ca/ \
+      --user-agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${lib.versions.major pkgs.google-chrome.version}.0.0.0 Safari/537.36 WPE" \
       --start-fullscreen \
       --user-data-dir="$HOME/.local/share/crave-tv-chrome" \
       --no-first-run \
