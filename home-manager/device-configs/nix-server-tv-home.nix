@@ -56,16 +56,15 @@ let
     }
   '';
 
-  # The remote's Power button, like a Chromecast going to standby: stop whatever is
-  # playing, back to the home screen, then cut the display signal so the TV does its
-  # no-signal screensaver and auto-off. The PC keeps running; any button wakes it.
-  tv-standby = pkgs.writeShellApplication {
-    name = "tv-standby";
+  # Close every app like a Chromecast going to standby: shut Steam down properly, then
+  # close every app window, leaving the Bigscreen home screen. Used by tv-standby and
+  # by a long press of the Chromecast remote's Input button (ccremote-input).
+  tv-close-apps = pkgs.writeShellApplication {
+    name = "tv-close-apps";
     runtimeInputs = with pkgs; [
       coreutils
       procps
       kdePackages.qttools # qdbus
-      kdePackages.libkscreen # kscreen-doctor
     ];
     text = ''
       # Closing Big Picture's window only drops Steam back to its desktop window,
@@ -78,10 +77,24 @@ let
         done
       fi
 
-      qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript tv-standby >/dev/null || true
-      id=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript ${closeAppWindows} tv-standby)
+      qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript tv-close-apps >/dev/null || true
+      id=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript ${closeAppWindows} tv-close-apps)
       qdbus org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script.run
-      qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript tv-standby >/dev/null
+      qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript tv-close-apps >/dev/null
+    '';
+  };
+
+  # The air mouse's Power button: close everything, then cut the display signal so
+  # the TV does its no-signal screensaver and auto-off. The PC keeps running; any
+  # button wakes it.
+  tv-standby = pkgs.writeShellApplication {
+    name = "tv-standby";
+    runtimeInputs = with pkgs; [
+      coreutils
+      kdePackages.libkscreen # kscreen-doctor
+    ];
+    text = ''
+      ${tv-close-apps}/bin/tv-close-apps
 
       # Give apps a moment to close before the screen goes dark
       sleep 2
@@ -144,6 +157,22 @@ let
     window = "jellyfin";
     command = "${pkgs.jellyfin-desktop}/bin/jellyfin-desktop --fullscreen --tv --platform xcb";
   };
+
+  # Makes the Chromecast remote's mic button send a key: it only does once the host
+  # announces Android TV Voice v1.0 (see scripts/ccremote-mic.py)
+  ccremote-mic = pkgs.writers.writePython3Bin "ccremote-mic" {
+    libraries = with pkgs.python3Packages; [
+      bleak
+      dbus-fast
+    ];
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ../../scripts/ccremote-mic.py);
+
+  # Long-press Input to close every app (see scripts/ccremote-input.py)
+  ccremote-input = pkgs.writers.writePython3Bin "ccremote-input" {
+    libraries = [ pkgs.python3Packages.evdev ];
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ../../scripts/ccremote-input.py);
 in
 
 {
@@ -161,6 +190,41 @@ in
     pkgs.vacuum-tube
     crave-tile
   ];
+
+  # Mic button -> task overview: ccremote-mic gets the remote to send AC Search for
+  # the mic, which the hwdb maps to Compose (nix-server-configuration.nix)
+  systemd.user.services.ccremote-mic = {
+    Unit = {
+      Description = "Chromecast remote mic button -> task overview";
+      After = [ "graphical-session.target" ];
+      PartOf = [ "graphical-session.target" ];
+    };
+    Service = {
+      ExecStart = "${ccremote-mic}/bin/ccremote-mic";
+      Restart = "always";
+      RestartSec = 5;
+    };
+    Install.WantedBy = [ "graphical-session.target" ];
+  };
+
+  # Input button: a long press closes every app, so nothing keeps playing once Power
+  # has turned the TV off over IR (that press never reaches nix-server). Reads the
+  # remote's event node, which a udev rule in nix-server-configuration.nix opens to tv.
+  systemd.user.services.ccremote-input = {
+    Unit = {
+      Description = "Chromecast remote Input button long press -> close all apps";
+      After = [ "graphical-session.target" ];
+      PartOf = [ "graphical-session.target" ];
+    };
+    Service = {
+      ExecStart = "${ccremote-input}/bin/ccremote-input --command ${tv-close-apps}/bin/tv-close-apps";
+      # tv-close-apps needs steam (programs.steam, in the system profile)
+      Environment = [ "PATH=/etc/profiles/per-user/tv/bin:/run/current-system/sw/bin" ];
+      Restart = "always";
+      RestartSec = 5;
+    };
+    Install.WantedBy = [ "graphical-session.target" ];
+  };
 
   # Shadows the package's own launcher, which opens the mouse-driven desktop UI,
   # so the one Jellyfin tile opens the remote-friendly TV UI full screen.
