@@ -1,6 +1,7 @@
 # The unprivileged user nix-server logs into on the TV (see nix-server-configuration.nix).
 
 {
+  lib,
   pkgs,
   ...
 }:
@@ -57,6 +58,62 @@ let
       kscreen-doctor --dpms off
     '';
   };
+
+  # Remote app buttons: bring the app's window to the front if it's running, otherwise
+  # start it. `process` is matched against command lines (pgrep -f), `window` against
+  # the lower-cased window class/app id.
+  mkTvOpen =
+    {
+      name,
+      process,
+      window,
+      command,
+    }:
+    let
+      focus = pkgs.writeText "tv-open-${name}.js" ''
+        for (const w of workspace.windowList()) {
+          const id = [w.resourceClass, w.resourceName, w.desktopFileName].join(" ").toLowerCase();
+          if (w.normalWindow && id.includes("${window}")) {
+            w.minimized = false;
+            workspace.activeWindow = w;
+            break;
+          }
+        }
+      '';
+    in
+    pkgs.writeShellApplication {
+      name = "tv-open-${name}";
+      runtimeInputs = with pkgs; [
+        procps
+        util-linux # setsid
+        kdePackages.qttools # qdbus
+      ];
+      text = ''
+        if ! pgrep -u "$USER" -f ${lib.escapeShellArg process} >/dev/null; then
+          setsid -f ${command} >/dev/null 2>&1
+          exit 0
+        fi
+        qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript tv-open >/dev/null || true
+        id=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript ${focus} tv-open)
+        qdbus org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script.run
+        qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript tv-open >/dev/null
+      '';
+    };
+
+  # The script names don't contain the pgrep patterns, so pgrep can't match itself
+  tv-open-youtube = mkTvOpen {
+    name = "youtube";
+    process = "VacuumTube";
+    window = "vacuumtube";
+    command = "${pkgs.vacuum-tube}/bin/VacuumTube";
+  };
+  # Same flags as the Jellyfin tile below
+  tv-open-jellyfin = mkTvOpen {
+    name = "jellyfin";
+    process = "jellyfin-desktop";
+    window = "jellyfin";
+    command = "${pkgs.jellyfin-desktop}/bin/jellyfin-desktop --fullscreen --tv --platform xcb";
+  };
 in
 
 {
@@ -99,6 +156,18 @@ in
       name = "TV standby";
       key = "Launch (1)";
       command = "${tv-standby}/bin/tv-standby";
+    };
+
+    # The Chromecast remote's YouTube and Netflix buttons (see nix-server-configuration.nix)
+    hotkeys.commands.tv-youtube = {
+      name = "Open YouTube (VacuumTube)";
+      key = "Launch (2)";
+      command = "${tv-open-youtube}/bin/tv-open-youtube";
+    };
+    hotkeys.commands.tv-jellyfin = {
+      name = "Open Jellyfin";
+      key = "Launch (3)";
+      command = "${tv-open-jellyfin}/bin/tv-open-jellyfin";
     };
 
     configFile = {

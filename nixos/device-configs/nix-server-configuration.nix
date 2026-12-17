@@ -82,19 +82,45 @@ in
   # - Power (System Control 0x10081) would shut down the server, so it becomes
   #   Launch (1), which tv's session binds to tv-standby (see nix-server-tv-home.nix)
   # - Sleep would suspend the server, so it does nothing
+  # The Chromecast remote below has its own block.
   # hwdb is only applied when a device appears: after changing this, replug the
-  # receiver or run `sudo udevadm trigger --subsystem-match=input --action=change`
+  # receiver, reconnect the remote, or run
+  # `sudo udevadm trigger --subsystem-match=input --action=change`
   services.udev.extraHwdb = ''
     evdev:input:b0003v1915p1025*
      KEYBOARD_KEY_c0224=esc
      KEYBOARD_KEY_10081=prog1
      KEYBOARD_KEY_10082=reserved
      KEYBOARD_KEY_c0032=reserved
+
+    # Chromecast (Google TV) voice remote over Bluetooth ("Chromecast Remote", 18d1:9450).
+    # Every button is one Consumer Control usage. Power, volume, mute and Input also go to
+    # the TV over IR, so nix-server ignores them (Power is AL Terminal Lock, which would
+    # lock the session, and volume would change twice). The mic button sends AC Search;
+    # its audio uses a vendor GATT service Linux doesn't read.
+    # - OK (Menu Pick) sends KEY_SELECT, which apps ignore: Enter
+    # - Back (AC Back): Esc, like the air mouse
+    # - Assistant (AC Search): Compose, the key the air mouse's Menu sends (Qt "Menu",
+    #   bound to the task overview)
+    # - YouTube (0x77) and Netflix (0x78): Launch (2) and (3), see nix-server-tv-home.nix
+    # - Home (AC Home), the d-pad and Play/Pause work as they are
+    evdev:input:b0005v18D1p9450*
+     KEYBOARD_KEY_c0041=enter
+     KEYBOARD_KEY_c0224=esc
+     KEYBOARD_KEY_c0221=compose
+     KEYBOARD_KEY_c0077=prog2
+     KEYBOARD_KEY_c0078=prog3
+     KEYBOARD_KEY_c019e=reserved
+     KEYBOARD_KEY_c00e2=reserved
+     KEYBOARD_KEY_c00e9=reserved
+     KEYBOARD_KEY_c00ea=reserved
+     KEYBOARD_KEY_c0089=reserved
   '';
-  # Belt and braces: logind ignores power/sleep keys from the remote even if it
-  # sends them under some other scancode
+  # Belt and braces: logind ignores power/sleep keys from the remotes even if they
+  # send them under some other scancode
   services.udev.extraRules = ''
     SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1915", ATTRS{idProduct}=="1025", TAG-="power-switch"
+    SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/bustype}=="0005", ATTRS{id/vendor}=="18d1", ATTRS{id/product}=="9450", TAG-="power-switch"
   '';
 
   # Remote builds for the machines that offload here (see remote-builder.nix). These keys
