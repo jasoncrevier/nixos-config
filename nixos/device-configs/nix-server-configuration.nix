@@ -68,12 +68,21 @@ in
     sessionPackages = [ plasma-bigscreen ];
     defaultSession = "plasma-bigscreen-wayland";
   };
-  environment.systemPackages = [ plasma-bigscreen ];
+  environment.systemPackages = [
+    plasma-bigscreen
+    # Programs the Chromecast remote's TV IR button (see the hwdb block below):
+    # this remote holds only one IR key, so `ccremote-ir lg` puts Power on IR
+    # (`--only volup` etc. for another key); `ccremote-ir reset` undoes it
+    (pkgs.writers.writePython3Bin "ccremote-ir" {
+      libraries = [ pkgs.python3Packages.bleak ];
+      flakeIgnore = [ "E501" ];
+    } (builtins.readFile ../../scripts/ccremote-ir.py))
+  ];
 
   # Bigscreen's input handler (remote, gamepad and CEC navigation) injects keys through
-  # /dev/uinput; the package's udev rule gives the logged-in user access to it
+  # /dev/uinput; the package's udev rule (services.udev.packages below) gives the
+  # logged-in user access to it
   hardware.uinput.enable = true;
-  services.udev.packages = [ plasma-bigscreen ];
 
   # AXGear MS-AIR-DM air mouse (its dongle shows up as "XING WEI 2.4G", 1915:1025).
   # Most buttons already match Bigscreen: OK is Enter, Home is Home Page (home screen),
@@ -94,14 +103,20 @@ in
      KEYBOARD_KEY_c0032=reserved
 
     # Chromecast (Google TV) voice remote over Bluetooth ("Chromecast Remote", 18d1:9450).
-    # Every button is one Consumer Control usage. Power, volume, mute and Input also go to
-    # the TV over IR, so nix-server ignores them (Power is AL Terminal Lock, which would
-    # lock the session, and volume would change twice). The mic button sends AC Search;
-    # its audio uses a vendor GATT service Linux doesn't read.
+    # Every button is one Consumer Control usage. The remote's firmware holds only one IR
+    # key, so Power goes to the TV over IR (programmed with `ccremote-ir lg`) and
+    # nix-server ignores its Bluetooth event (AL Terminal Lock, which would lock the
+    # session).
+    # - Input (Media Select TV): KEY_PROG4, which nothing binds; ccremote-input (tv's
+    #   session) watches it and closes every app on a long press (Power goes out over
+    #   IR only, so it can't do that itself)
+    # - Vol+/Vol-/Mute: nix-server's own volume, which is what the TV plays over HDMI
     # - OK (Menu Pick) sends KEY_SELECT, which apps ignore: Enter
     # - Back (AC Back): Esc, like the air mouse
     # - Assistant (AC Search): Compose, the key the air mouse's Menu sends (Qt "Menu",
-    #   bound to the task overview)
+    #   bound to the task overview). The mic only sends AC Search once the host has
+    #   announced Android TV Voice v1.0: ccremote-mic (tv's session, see
+    #   nix-server-tv-home.nix) does that on every connection
     # - YouTube (0x77) and Netflix (0x78): Launch (2) and (3), see nix-server-tv-home.nix
     # - Home (AC Home), the d-pad and Play/Pause work as they are
     evdev:input:b0005v18D1p9450*
@@ -111,11 +126,24 @@ in
      KEYBOARD_KEY_c0077=prog2
      KEYBOARD_KEY_c0078=prog3
      KEYBOARD_KEY_c019e=reserved
-     KEYBOARD_KEY_c00e2=reserved
-     KEYBOARD_KEY_c00e9=reserved
-     KEYBOARD_KEY_c00ea=reserved
-     KEYBOARD_KEY_c0089=reserved
+     KEYBOARD_KEY_c00e2=mute
+     KEYBOARD_KEY_c00e9=volumeup
+     KEYBOARD_KEY_c00ea=volumedown
+     KEYBOARD_KEY_c0089=prog4
   '';
+  # Seat user (tv) gets read access to just the Chromecast remote's event node, for
+  # ccremote-input. uaccess has to be tagged before 73-seat-late.rules applies it, and
+  # extraRules lands in 99-local.rules, too late: hence a 70- rules file
+  services.udev.packages = [
+    plasma-bigscreen
+    (pkgs.writeTextFile {
+      name = "ccremote-udev-rules";
+      destination = "/etc/udev/rules.d/70-ccremote.rules";
+      text = ''
+        SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/bustype}=="0005", ATTRS{id/vendor}=="18d1", ATTRS{id/product}=="9450", TAG+="uaccess"
+      '';
+    })
+  ];
   # Belt and braces: logind ignores power/sleep keys from the remotes even if they
   # send them under some other scancode
   services.udev.extraRules = ''
