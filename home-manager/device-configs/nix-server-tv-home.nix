@@ -17,6 +17,36 @@ let
     categories = [ "Game" ];
   };
 
+  # Crave has no Linux app, so the tile opens the site as a full-screen Chrome app
+  # window. Chrome rather than Chromium because it ships Widevine for the DRM video
+  # (software L3 on Linux, so expect about 720p). Its own profile keeps the Crave
+  # sign-in separate. --start-fullscreen rather than --kiosk, which can't be exited.
+  crave = pkgs.writeShellScriptBin "crave" ''
+    exec ${pkgs.google-chrome}/bin/google-chrome-stable \
+      --app=https://www.crave.ca/ \
+      --start-fullscreen \
+      --user-data-dir="$HOME/.local/share/crave-chrome" \
+      --no-first-run \
+      --no-default-browser-check \
+      --password-store=basic \
+      --class=crave \
+      "$@"
+  '';
+
+  crave-tile = pkgs.makeDesktopItem {
+    name = "crave";
+    desktopName = "Crave";
+    exec = "${crave}/bin/crave";
+    icon = "video-television";
+    # Puts it in Bigscreen's video row, next to Jellyfin
+    categories = [
+      "AudioVideo"
+      "Video"
+      "TV"
+    ];
+    startupWMClass = "crave";
+  };
+
   # KWin script: close every app window, leaving the Bigscreen shell itself
   closeAppWindows = pkgs.writeText "tv-standby-close-windows.js" ''
     for (const w of workspace.windowList()) {
@@ -129,6 +159,7 @@ in
     steam-bigpicture
     pkgs.jellyfin-desktop
     pkgs.vacuum-tube
+    crave-tile
   ];
 
   # Shadows the package's own launcher, which opens the mouse-driven desktop UI,
