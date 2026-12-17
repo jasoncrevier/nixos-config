@@ -17,15 +17,22 @@ let
     categories = [ "Game" ];
   };
 
-  # Crave has no Linux app, so the tile opens the site as a full-screen Chrome app
-  # window. Chrome rather than Chromium because it ships Widevine for the DRM video
-  # (software L3 on Linux, so expect about 720p). Its own profile keeps the Crave
-  # sign-in separate. --start-fullscreen rather than --kiosk, which can't be exited.
+  # Crave has no Linux app, so the tile opens Crave's connected-TV web app (the 10-foot
+  # UI its Xbox app loads in a WebView2; found via that app's initialUri) as a
+  # full-screen Chrome app window. Crave builds it once per platform host. The Fire TV
+  # build takes Esc as Back (what the remote's Back is mapped to) and falls back
+  # cleanly without its native bridge; the LG build only knows webOS's Back key, and
+  # the Xbox and Samsung builds lean on their own platform APIs. Keep Chrome's own
+  # user agent: the player picks DRM from it, and an Xbox or Fire TV one would ask for
+  # PlayReady or hardware Widevine. Chrome rather than Chromium because it ships
+  # Widevine (software L3 on Linux, so expect about 720p). Its own profile keeps the
+  # Crave sign-in separate. --start-fullscreen rather than --kiosk, which can't be
+  # exited.
   crave = pkgs.writeShellScriptBin "crave" ''
     exec ${pkgs.google-chrome}/bin/google-chrome-stable \
-      --app=https://www.crave.ca/ \
+      --app=https://crave.firetv.bellmedia.ca/ \
       --start-fullscreen \
-      --user-data-dir="$HOME/.local/share/crave-chrome" \
+      --user-data-dir="$HOME/.local/share/crave-tv-chrome" \
       --no-first-run \
       --no-default-browser-check \
       --password-store=basic \
