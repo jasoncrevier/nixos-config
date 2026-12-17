@@ -62,6 +62,36 @@ let
     startupWMClass = "crave";
   };
 
+  # Prime Video has no TV web UI (its living-room apps run on Amazon's own native
+  # runtime), so the tile opens the desktop site the same way as Crave, browsed with
+  # the air mouse. No user-agent override. Linux browsers only get SD (~480p) from
+  # Prime because Chrome's Widevine is software L3 here.
+  primevideo = pkgs.writeShellScriptBin "primevideo" ''
+    exec ${pkgs.google-chrome}/bin/google-chrome-stable \
+      --app=https://www.primevideo.com/ \
+      --start-fullscreen \
+      --user-data-dir="$HOME/.local/share/primevideo-tv-chrome" \
+      --no-first-run \
+      --no-default-browser-check \
+      --password-store=basic \
+      --class=primevideo \
+      "$@"
+  '';
+
+  primevideo-tile = pkgs.makeDesktopItem {
+    name = "primevideo";
+    desktopName = "Prime Video";
+    exec = "${primevideo}/bin/primevideo";
+    icon = "video-television";
+    # Bigscreen's video row, next to Crave
+    categories = [
+      "AudioVideo"
+      "Video"
+      "TV"
+    ];
+    startupWMClass = "primevideo";
+  };
+
   # KWin script: close every app window, leaving the Bigscreen shell itself
   closeAppWindows = pkgs.writeText "tv-standby-close-windows.js" ''
     for (const w of workspace.windowList()) {
@@ -204,6 +234,7 @@ in
     pkgs.jellyfin-desktop
     pkgs.vacuum-tube
     crave-tile
+    primevideo-tile
   ];
 
   # Mic button -> task overview: ccremote-mic gets the remote to send AC Search for
