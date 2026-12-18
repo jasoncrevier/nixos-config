@@ -120,6 +120,7 @@
     {
       # nix build .#amplitude
       packages.${system} = {
+        abogen = pkgs.callPackage ./pkgs/abogen.nix { };
         actual-desktop = pkgs.callPackage ./pkgs/actual-desktop.nix { };
         amplitude = pkgs.callPackage ./pkgs/amplitude/default.nix { };
         bitwig-studio6 = pkgs.callPackage ./pkgs/bitwig-studio6.nix { };
