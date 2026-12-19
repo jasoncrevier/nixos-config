@@ -15,6 +15,7 @@ in
     ./nix-server-hardware-configuration.nix
     (import ../media-mount.nix { })
 
+    ../abogen.nix
     ../ai.nix
     ../backup-watch.nix
     ../binary-cache-server.nix
