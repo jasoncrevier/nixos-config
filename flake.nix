@@ -124,6 +124,7 @@
         actual-desktop = pkgs.callPackage ./pkgs/actual-desktop.nix { };
         amplitude = pkgs.callPackage ./pkgs/amplitude/default.nix { };
         bitwig-studio6 = pkgs.callPackage ./pkgs/bitwig-studio6.nix { };
+        koala-sampler = pkgs.callPackage ./pkgs/koala-sampler.nix { };
       };
 
       # nix develop .#patch-vst
