@@ -41,10 +41,12 @@ in
     ../../scripts/bitwarden-backup-reminder.nix
   ];
 
-  # The TV logs in as tv, which has no sudo
+  # The TV logs in as tv, which has no sudo. dialout opens the TV's RS-232 port
+  # (/dev/lg-tv) to tv-remote (see nix-server-tv-home.nix)
   users.users.tv = {
     isNormalUser = true;
     description = "TV";
+    extraGroups = [ "dialout" ];
   };
 
   home-manager.users.tv = ../../home-manager/device-configs/nix-server-tv-home.nix;
@@ -70,13 +72,16 @@ in
   };
   environment.systemPackages = [
     plasma-bigscreen
-    # Programs the Chromecast remote's TV IR button (see the hwdb block below):
-    # this remote holds only one IR key, so `ccremote-ir lg` puts Power on IR
-    # (`--only volup` etc. for another key); `ccremote-ir reset` undoes it
+    # Programs the Chromecast remote's TV IR button. It holds only one IR key;
+    # `ccremote-ir lg` puts Power on IR (`--only volup` etc. for another key), and
+    # `ccremote-ir reset` clears it. Kept clear (since 2026-12-18): Power goes to
+    # nix-server over Bluetooth and on to the TV over RS-232 (see the hwdb block below)
     (pkgs.writers.writePython3Bin "ccremote-ir" {
       libraries = [ pkgs.python3Packages.bleak ];
       flakeIgnore = [ "E501" ];
     } (builtins.readFile ../../scripts/ccremote-ir.py))
+    # The LG TV over RS-232: `lg-tv status`, `on`, `off`, `vol-up`... (see pkgs/lg-tv.nix)
+    (pkgs.callPackage ../../pkgs/lg-tv.nix { })
   ];
 
   # Bigscreen's input handler (remote, gamepad and CEC navigation) injects keys through
@@ -88,8 +93,10 @@ in
   # Most buttons already match Bigscreen: OK is Enter, Home is Home Page (home screen),
   # Menu is the Menu key (task overview). Fixes for the rest:
   # - Back sends KEY_BACK, which most apps ignore, so make it Esc
-  # - Power (System Control 0x10081) would shut down the server, so it becomes
-  #   Launch (1), which tv's session binds to tv-standby (see nix-server-tv-home.nix)
+  # - Power (System Control 0x10081) would shut down the server, so it becomes F17,
+  #   and Vol+/Vol-/Mute become F14/F15/F16: tv-remote (tv's session, see
+  #   nix-server-tv-home.nix) turns those into TV power and volume over RS-232.
+  #   Nothing else binds F14-F17 (xkb's Launch5-8), so Plasma's volume stays put.
   # - Sleep would suspend the server, so it does nothing
   # The Chromecast remote below has its own block.
   # hwdb is only applied when a device appears: after changing this, replug the
@@ -98,19 +105,21 @@ in
   services.udev.extraHwdb = ''
     evdev:input:b0003v1915p1025*
      KEYBOARD_KEY_c0224=esc
-     KEYBOARD_KEY_10081=prog1
+     KEYBOARD_KEY_10081=f17
+     KEYBOARD_KEY_c00e9=f14
+     KEYBOARD_KEY_c00ea=f15
+     KEYBOARD_KEY_c00e2=f16
      KEYBOARD_KEY_10082=reserved
      KEYBOARD_KEY_c0032=reserved
 
     # Chromecast (Google TV) voice remote over Bluetooth ("Chromecast Remote", 18d1:9450).
-    # Every button is one Consumer Control usage. The remote's firmware holds only one IR
-    # key, so Power goes to the TV over IR (programmed with `ccremote-ir lg`) and
-    # nix-server ignores its Bluetooth event (AL Terminal Lock, which would lock the
-    # session).
+    # Every button is one Consumer Control usage. Its IR key is kept clear
+    # (`ccremote-ir reset`), so Power, Volume and Mute all arrive over Bluetooth.
+    # - Power (AL Terminal Lock, which would lock the session) and Vol+/Vol-/Mute: F17
+    #   and F14/F15/F16, like the air mouse, for tv-remote (TV power and volume over
+    #   RS-232)
     # - Input (Media Select TV): KEY_PROG4, which nothing binds; ccremote-input (tv's
-    #   session) watches it and closes every app on a long press (Power goes out over
-    #   IR only, so it can't do that itself)
-    # - Vol+/Vol-/Mute: nix-server's own volume, which is what the TV plays over HDMI
+    #   session) watches it and closes every app on a long press
     # - OK (Menu Pick) sends KEY_SELECT, which apps ignore: Enter
     # - Back (AC Back): Esc, like the air mouse
     # - Assistant (AC Search): Compose, the key the air mouse's Menu sends (Qt "Menu",
@@ -125,15 +134,16 @@ in
      KEYBOARD_KEY_c0221=compose
      KEYBOARD_KEY_c0077=prog2
      KEYBOARD_KEY_c0078=prog3
-     KEYBOARD_KEY_c019e=reserved
-     KEYBOARD_KEY_c00e2=mute
-     KEYBOARD_KEY_c00e9=volumeup
-     KEYBOARD_KEY_c00ea=volumedown
+     KEYBOARD_KEY_c019e=f17
+     KEYBOARD_KEY_c00e2=f16
+     KEYBOARD_KEY_c00e9=f14
+     KEYBOARD_KEY_c00ea=f15
      KEYBOARD_KEY_c0089=prog4
   '';
-  # Seat user (tv) gets read access to just the Chromecast remote's event node, for
-  # ccremote-input. uaccess has to be tagged before 73-seat-late.rules applies it, and
-  # extraRules lands in 99-local.rules, too late: hence a 70- rules file
+  # Seat user (tv) gets read access to the remotes' event nodes, for ccremote-input
+  # (Chromecast remote) and tv-remote (both). uaccess has to be tagged before
+  # 73-seat-late.rules applies it, and extraRules lands in 99-local.rules, too late:
+  # hence a 70- rules file
   services.udev.packages = [
     plasma-bigscreen
     (pkgs.writeTextFile {
@@ -141,6 +151,17 @@ in
       destination = "/etc/udev/rules.d/70-ccremote.rules";
       text = ''
         SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/bustype}=="0005", ATTRS{id/vendor}=="18d1", ATTRS{id/product}=="9450", TAG+="uaccess"
+        SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1915", ATTRS{idProduct}=="1025", TAG+="uaccess"
+      '';
+    })
+    # The TV's RS-232 adapter (FTDI FT232R -> null modem -> the TV's RS-232C port) as
+    # /dev/lg-tv, and ModemManager leaves it alone instead of probing it on every plug-in.
+    # ID_MM_DEVICE_IGNORE has to be set before ModemManager's own 77- rules read it.
+    (pkgs.writeTextFile {
+      name = "lg-tv-udev-rules";
+      destination = "/etc/udev/rules.d/70-lg-tv.rules";
+      text = ''
+        SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", ATTRS{serial}=="A9JQJP5R", SYMLINK+="lg-tv", ENV{ID_MM_DEVICE_IGNORE}="1"
       '';
     })
   ];

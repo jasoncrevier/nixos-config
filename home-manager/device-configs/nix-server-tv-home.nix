@@ -102,16 +102,21 @@ let
   '';
 
   # Close every app like a Chromecast going to standby: shut Steam down properly, then
-  # close every app window, leaving the Bigscreen home screen. Used by tv-standby and
-  # by a long press of the Chromecast remote's Input button (ccremote-input).
+  # close every app window, leaving the Bigscreen home screen. Used by tv-remote (Power,
+  # or the TV turning off) and by a long press of the Chromecast remote's Input button
+  # (ccremote-input). Runs one at a time: a second caller waits, then finds little to do.
   tv-close-apps = pkgs.writeShellApplication {
     name = "tv-close-apps";
     runtimeInputs = with pkgs; [
       coreutils
       procps
+      util-linux # flock
       kdePackages.qttools # qdbus
     ];
     text = ''
+      exec 9>"''${XDG_RUNTIME_DIR:-/tmp}/tv-close-apps.lock"
+      flock 9
+
       # Closing Big Picture's window only drops Steam back to its desktop window,
       # so shut Steam down properly (this also quits a running game)
       if pgrep -u "$USER" -x steam >/dev/null; then
@@ -126,24 +131,6 @@ let
       id=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript ${closeAppWindows} tv-close-apps)
       qdbus org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script.run
       qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript tv-close-apps >/dev/null
-    '';
-  };
-
-  # The air mouse's Power button: close everything, then cut the display signal so
-  # the TV does its no-signal screensaver and auto-off. The PC keeps running; any
-  # button wakes it.
-  tv-standby = pkgs.writeShellApplication {
-    name = "tv-standby";
-    runtimeInputs = with pkgs; [
-      coreutils
-      kdePackages.libkscreen # kscreen-doctor
-    ];
-    text = ''
-      ${tv-close-apps}/bin/tv-close-apps
-
-      # Give apps a moment to close before the screen goes dark
-      sleep 2
-      kscreen-doctor --dpms off
     '';
   };
 
@@ -218,6 +205,13 @@ let
     libraries = [ pkgs.python3Packages.evdev ];
     flakeIgnore = [ "E501" ];
   } (builtins.readFile ../../scripts/ccremote-input.py);
+
+  # Both remotes' Power and Vol+/Vol-/Mute drive the TV over RS-232, and the TV turning
+  # off by itself closes every app (see scripts/tv-remote.py)
+  tv-remote = pkgs.writers.writePython3Bin "tv-remote" {
+    libraries = [ pkgs.python3Packages.evdev ];
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ../../scripts/tv-remote.py);
 in
 
 {
@@ -253,9 +247,8 @@ in
     Install.WantedBy = [ "graphical-session.target" ];
   };
 
-  # Input button: a long press closes every app, so nothing keeps playing once Power
-  # has turned the TV off over IR (that press never reaches nix-server). Reads the
-  # remote's event node, which a udev rule in nix-server-configuration.nix opens to tv.
+  # Input button: a long press closes every app, leaving the TV on. Reads the remote's
+  # event node, which a udev rule in nix-server-configuration.nix opens to tv.
   systemd.user.services.ccremote-input = {
     Unit = {
       Description = "Chromecast remote Input button long press -> close all apps";
@@ -265,6 +258,26 @@ in
     Service = {
       ExecStart = "${ccremote-input}/bin/ccremote-input --command ${tv-close-apps}/bin/tv-close-apps";
       # tv-close-apps needs steam (programs.steam, in the system profile)
+      Environment = [ "PATH=/etc/profiles/per-user/tv/bin:/run/current-system/sw/bin" ];
+      Restart = "always";
+      RestartSec = 5;
+    };
+    Install.WantedBy = [ "graphical-session.target" ];
+  };
+
+  # Power on either remote turns the TV on, or off and closes every app; Vol+/Vol-/Mute
+  # set the TV's own volume, and Plasma's output stays at 100%. The TV turning off any
+  # other way also closes every app. Talks to the TV over RS-232 (/dev/lg-tv, through
+  # tv's dialout group) and reads both remotes (udev rules in nix-server-configuration.nix).
+  systemd.user.services.tv-remote = {
+    Unit = {
+      Description = "TV remotes -> LG TV power and volume over RS-232";
+      After = [ "graphical-session.target" ];
+      PartOf = [ "graphical-session.target" ];
+    };
+    Service = {
+      ExecStart = "${tv-remote}/bin/tv-remote --close-command ${tv-close-apps}/bin/tv-close-apps";
+      # tv-close-apps needs steam (programs.steam, in the system profile); wpctl
       Environment = [ "PATH=/etc/profiles/per-user/tv/bin:/run/current-system/sw/bin" ];
       Restart = "always";
       RestartSec = 5;
@@ -291,13 +304,6 @@ in
 
   programs.plasma = {
     kscreenlocker.lockOnResume = false;
-
-    # The remote's Power button is remapped to Launch (1) (see nix-server-configuration.nix)
-    hotkeys.commands.tv-standby = {
-      name = "TV standby";
-      key = "Launch (1)";
-      command = "${tv-standby}/bin/tv-standby";
-    };
 
     # The Chromecast remote's YouTube and Netflix buttons (see nix-server-configuration.nix)
     hotkeys.commands.tv-youtube = {

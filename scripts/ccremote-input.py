@@ -1,8 +1,7 @@
 """Long-press the Chromecast remote's Input button to run a command.
 
 On nix-server the command is tv-close-apps, so a long press closes every app
-before Power turns the TV off (Power goes to the TV over IR only, so nix-server
-never sees it).
+and leaves the TV on (Power, handled by tv-remote, turns it off and closes them).
 
 The hwdb remaps Input (Media Select TV, c0089) to KEY_PROG4, which nothing
 binds, and a udev rule gives the seat user (tv) read access to just this
