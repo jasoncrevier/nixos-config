@@ -162,8 +162,13 @@ in
     max-free = 60 * 1024 * 1024 * 1024;
   };
 
-  # Each of nix-server's own generations pins a ~35 GB closure; keep fewer than base.nix does
-  programs.nh.clean.extraArgs = lib.mkForce "--keep 3 --keep-since 7d";
+  # Each of nix-server's own generations pins a ~35-42 GB closure (CUDA for Ollama, Immich and
+  # abogen); keep fewer than base.nix does, and clean daily: a busy week of deploys left 14
+  # generations pinned, and the Sunday lock update then ran the disk to 0 bytes (2026-12-20).
+  programs.nh.clean = {
+    dates = lib.mkForce "daily";
+    extraArgs = lib.mkForce "--keep 3 --keep-since 2d";
+  };
 
   # Its out-links in /var/lib/fleet-prebuild are GC roots, so the latest builds survive nh clean
   users.users.fleet-prebuild = {
