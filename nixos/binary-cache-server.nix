@@ -160,6 +160,10 @@ in
   nix.settings = {
     min-free = 30 * 1024 * 1024 * 1024;
     max-free = 60 * 1024 * 1024 * 1024;
+    # Big NARs kept failing mid-stream with "Stream error in the HTTP/2 framing layer"
+    # (2026-12-20). cache.nixos.org recovers by resuming, but cache.nixos-cuda.org's
+    # multi-GB CUDA libraries can't resume, so one dropped stream failed the whole update.
+    http2 = false;
   };
 
   # Each of nix-server's own generations pins a ~35-42 GB closure (CUDA for Ollama, Immich and
