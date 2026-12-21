@@ -5,14 +5,7 @@
 {
   services = {
     displayManager.gdm.enable = true;
-    desktopManager.gnome = {
-      enable = true;
-      extraGSettingsOverridePackages = [ pkgs.mutter ];
-      extraGSettingsOverrides = lib.optionalString (lib.versionOlder pkgs.mutter.version "51") ''
-        [org.gnome.mutter]
-        experimental-features=['scale-monitor-framebuffer']
-      '';
-    };
+    desktopManager.gnome.enable = true;
   };
   environment = {
     systemPackages = with pkgs; [

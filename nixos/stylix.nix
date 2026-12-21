@@ -7,6 +7,9 @@
 {
   stylix = {
     enable = true;
+    # Stylix master still declares release 26.11 while nixos-unstable is 27.05, which
+    # prints a mismatch warning for NixOS and Home Manager on every evaluation
+    enableReleaseChecks = false;
     base16Scheme = "${pkgs.base16-schemes}/share/themes/catppuccin-mocha.yaml";
     polarity = "dark";
 

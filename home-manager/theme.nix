@@ -10,9 +10,6 @@
     vscode.profiles.default.enable = true;
   };
 
-  # Silence Hyprland config warning (triggered by catppuccin module evaluation)
-  wayland.windowManager.hyprland.configType = "hyprlang";
-
   stylix.targets = {
     vscode.enable = false;
 
@@ -21,7 +18,8 @@
     # catppuccin's assertion, so leave Qt to catppuccin/the desktop as before.
     qt.enable = false;
 
-    # Rofi isn't used, and Stylix's rofi target still sets the renamed programs.rofi.font
-    rofi.enable = false;
+    # River isn't used, and Stylix's river target still sets the renamed
+    # wayland.windowManager.river.settings (an evaluation warning on every host)
+    river.enable = false;
   };
 }
