@@ -13,7 +13,6 @@
     ../desktop.nix
     ../flatpak.nix
     ../musnix.nix
-    ../nextcloud-tasks.nix
     ../plasma.nix
     ../private-known-hosts.nix
     ../ssh.nix

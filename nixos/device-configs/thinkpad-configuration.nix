@@ -17,7 +17,6 @@
     ../gnome.nix
     ../intel.nix
     ../musnix.nix
-    ../nextcloud-tasks.nix
     ../private-known-hosts.nix
     ../ssh.nix
     ../steam.nix

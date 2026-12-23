@@ -17,7 +17,6 @@
     ../laptop-firewall.nix
     ../intel.nix
     #../musnix.nix
-    ../nextcloud-tasks.nix
     ../private-known-hosts.nix
     ../gnome.nix
     ../ssh.nix
