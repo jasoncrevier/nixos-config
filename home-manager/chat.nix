@@ -3,6 +3,9 @@
 {
   home.packages = with pkgs; [
     discord
+    # X11 keeps the colours right: on Wayland, Chromium's colour management lifts the dark
+    # ones. VS Code's --disable-features fix doesn't work here, because the app sets its own
+    # disable-features at startup, which replaces ours.
     (element-desktop.override {
       commandLineArgs = "--ozone-platform=x11";
     })

@@ -13,6 +13,9 @@ in
     (callPackage ../pkgs/actual-desktop.nix { })
     bitwarden-desktop
     chromium
+    # X11 keeps the colours right: on Wayland, Chromium's colour management lifts the dark
+    # ones. VS Code's --disable-features fix doesn't work here, because the app sets its own
+    # disable-features at startup, which replaces ours.
     (pkgs.symlinkJoin {
       name = "feishin";
       paths = [ pkgs.feishin ];

@@ -9,6 +9,7 @@ in
   home.packages = with pkgs; [
     (callPackage ../pkgs/amplitude/default.nix { })
     (callPackage ../pkgs/bitwig-studio6.nix { })
+    (callPackage ../pkgs/graillon-free.nix { }) # pitch correction / autotune
     koala
     (callPackage ../pkgs/native-plugins.nix { src = inputs.linux-plugins; })
     cardinal
