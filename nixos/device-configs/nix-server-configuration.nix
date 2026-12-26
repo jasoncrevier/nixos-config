@@ -142,7 +142,8 @@ in
      KEYBOARD_KEY_c0089=prog4
   '';
   # Seat user (tv) gets read access to the remotes' event nodes, for ccremote-input
-  # (Chromecast remote) and tv-remote (both). uaccess has to be tagged before
+  # (Chromecast remote) and tv-remote (both), and to Logitech Bluetooth keyboards and
+  # mice, for monitor-input (home-manager/monitor-game.nix). uaccess has to be tagged before
   # 73-seat-late.rules applies it, and extraRules lands in 99-local.rules, too late:
   # hence a 70- rules file
   services.udev.packages = [
@@ -153,6 +154,7 @@ in
       text = ''
         SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/bustype}=="0005", ATTRS{id/vendor}=="18d1", ATTRS{id/product}=="9450", TAG+="uaccess"
         SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1915", ATTRS{idProduct}=="1025", TAG+="uaccess"
+        SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/bustype}=="0005", ATTRS{id/vendor}=="046d", TAG+="uaccess"
       '';
     })
     # The TV's RS-232 adapter (FTDI FT232R -> null modem -> the TV's RS-232C port) as

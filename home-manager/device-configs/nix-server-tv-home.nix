@@ -80,6 +80,7 @@ let
     runtimeInputs = with pkgs; [
       coreutils
       procps
+      systemd # systemctl
       util-linux # flock
       kdePackages.qttools # qdbus
     ];
@@ -88,8 +89,10 @@ let
       flock 9
 
       # Closing Big Picture's window only drops Steam back to its desktop window,
-      # so shut Steam down properly (this also quits a running game)
-      if pgrep -u "$USER" -x steam >/dev/null; then
+      # so shut Steam down properly (this also quits a running game). Not a game on the
+      # monitor, though (monitor-game.nix; its window rule keeps the window open too)
+      if ! systemctl --user is-active --quiet monitor-game \
+        && pgrep -u "$USER" -x steam >/dev/null; then
         steam -shutdown || true
         for _ in $(seq 30); do
           pgrep -u "$USER" -x steam >/dev/null || break
@@ -187,6 +190,7 @@ in
 {
   imports = [
     ../games.nix
+    ../monitor-game.nix
     ../plasma.nix
     ../theme.nix
   ];

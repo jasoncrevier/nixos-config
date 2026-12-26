@@ -18,6 +18,7 @@
     ../vscode.nix
     ../web.nix
     ../wine.nix
+    ../wow.nix
   ];
 
   # Start Steam at login minimized to the tray. Declared here because Steam's own
