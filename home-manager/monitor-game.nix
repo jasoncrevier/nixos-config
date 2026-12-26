@@ -17,6 +17,8 @@
 # Start: Ctrl+Alt+G on the Bluetooth keyboard, or the "Steam on the monitor" tile.
 # Stop: Switch to Desktop in Steam's power menu, or Ctrl+Alt+Backspace. Not Shut Down:
 # that one is for the whole of nix-server.
+# Mouse speed: Ctrl+Alt+= and Ctrl+Alt+- while it runs, Ctrl+Alt+0 resets it (Plasma's
+# mouse settings don't reach it).
 # Steam runs once per user, so starting this closes a Steam that's open on the TV.
 
 { lib, pkgs, ... }:
@@ -121,6 +123,7 @@ let
       --socket "$LIBEI_SOCKET" \
       --device 0005:046d \
       --device "*:28de" \
+      --speed-file "''${XDG_STATE_HOME:-$HOME/.local/state}/monitor-game/mouse-speed" \
       --stop-command "systemctl --user stop monitor-game" &
     export PATH=${switch-to-desktop}/bin:$PATH
     exec steam -gamepadui

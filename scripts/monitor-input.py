@@ -13,7 +13,11 @@ Plasma. Ctrl+Alt+Backspace runs --stop-command, the way out of a hung game.
 Gamepads are left alone: Steam reads those itself. A Steam Controller also poses as a
 keyboard and mouse whenever Steam isn't using it as a gamepad, and that part is taken.
 
-Usage: monitor-input --libei libei.so.1 --socket PATH --stop-command CMD
+Plasma's mouse settings don't apply here either, so the speed has its own keys:
+Ctrl+Alt+= is faster, Ctrl+Alt+- slower and Ctrl+Alt+0 back to normal. --speed-file
+remembers it for next time.
+
+Usage: monitor-input --libei libei.so.1 --socket PATH --stop-command CMD --speed-file PATH
            --device 0005:046d --device '*:28de'    (bus:vendor, as in sysfs)
 """
 
@@ -34,11 +38,15 @@ EV_DISCONNECT, EV_SEAT_ADDED = 2, 3
 EV_DEVICE_REMOVED, EV_DEVICE_PAUSED, EV_DEVICE_RESUMED = 6, 7, 8
 CAPS = [1 << 0, 1 << 2, 1 << 4, 1 << 5]  # pointer, keyboard, scroll, button
 
-STOP_CHORD = [
-    {e.KEY_LEFTCTRL, e.KEY_RIGHTCTRL},
-    {e.KEY_LEFTALT, e.KEY_RIGHTALT},
-    {e.KEY_BACKSPACE},
-]
+CTRL = {e.KEY_LEFTCTRL, e.KEY_RIGHTCTRL}
+ALT = {e.KEY_LEFTALT, e.KEY_RIGHTALT}
+SPEED_KEYS = {  # with Ctrl+Alt: what the mouse speed is multiplied by, None resets it
+    e.KEY_EQUAL: 1.1,
+    e.KEY_KPPLUS: 1.1,
+    e.KEY_MINUS: 1 / 1.1,
+    e.KEY_KPMINUS: 1 / 1.1,
+    e.KEY_0: None,
+}
 
 
 def log(msg):
@@ -130,11 +138,41 @@ class Gamescope:
             self.frame()
 
 
+class Speed:
+    """The mouse speed, kept in a file."""
+
+    def __init__(self, path):
+        self.path = path
+        self.value = 1.0
+        try:
+            with open(path) as f:
+                self.set(float(f.read()))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as err:
+            log(f"ignoring {path}: {err}")
+
+    def set(self, value):
+        self.value = min(max(value, 0.1), 10.0)
+        log(f"mouse speed: {self.value:.2f}")
+
+    def change(self, factor):
+        self.set(self.value * factor if factor else 1.0)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(self.path, "w") as f:
+                f.write(f"{self.value:.3f}\n")
+        except OSError as err:
+            log(f"can't save the mouse speed: {err}")
+
+
 class Router:
-    def __init__(self, gamescope, stop):
+    def __init__(self, gamescope, stop, speed):
         self.gamescope = gamescope
         self.stop = stop
+        self.speed = speed
         self.pressed = {}  # code -> how many devices hold it
+        self.swallowed = set()  # speed keys the game didn't get
 
     def key(self, code, value):
         if value == 2:  # autorepeat: gamescope's clients repeat for themselves
@@ -144,9 +182,18 @@ class Router:
             self.pressed.pop(code, None)
         else:
             self.pressed[code] = count
+        chord = value and CTRL & self.pressed.keys() and ALT & self.pressed.keys()
+        if chord and code in SPEED_KEYS:
+            self.swallowed.add(code)
+            self.speed.change(SPEED_KEYS[code])
+            return
+        if code in self.swallowed:
+            if count <= 0:
+                self.swallowed.discard(code)
+            return
         if (value and count == 1) or (not value and count == 0):
             self.gamescope.key(code, bool(value))
-        if value and all(keys & self.pressed.keys() for keys in STOP_CHORD):
+        if chord and code == e.KEY_BACKSPACE:
             log("Ctrl+Alt+Backspace: stopping")
             self.stop()
 
@@ -174,7 +221,7 @@ class Router:
                         sx += ev.value * step
                 elif ev.type == e.EV_SYN:
                     if dx or dy:
-                        self.gamescope.motion(dx, dy)
+                        self.gamescope.motion(dx * self.speed.value, dy * self.speed.value)
                     if sx or sy:
                         self.gamescope.scroll(sx, sy)
                     dx = dy = sx = sy = 0
@@ -235,7 +282,11 @@ async def watch(router, patterns):
 
 async def main(args):
     gamescope = Gamescope(args.libei, args.socket)
-    router = Router(gamescope, lambda: subprocess.Popen(shlex.split(args.stop_command)))
+    router = Router(
+        gamescope,
+        lambda: subprocess.Popen(shlex.split(args.stop_command)),
+        Speed(args.speed_file),
+    )
     gone = asyncio.Event()
 
     def readable():
@@ -255,4 +306,5 @@ if __name__ == "__main__":
     ap.add_argument("--socket", required=True, help="gamescope's input socket")
     ap.add_argument("--device", required=True, action="append", help="bus:vendor in hex, * for any")
     ap.add_argument("--stop-command", required=True, help="what Ctrl+Alt+Backspace runs")
+    ap.add_argument("--speed-file", required=True, help="where the mouse speed is kept")
     asyncio.run(main(ap.parse_args()))
