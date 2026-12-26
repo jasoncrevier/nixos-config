@@ -13,7 +13,8 @@
 # - Game sound goes to the monitor, everything else stays on the TV
 #
 # Start: Ctrl+Alt+G on the Bluetooth keyboard, or the "Steam on the monitor" tile.
-# Stop: exit Steam from its power menu, or Ctrl+Alt+Backspace if it hangs.
+# Stop: Switch to Desktop in Steam's power menu, or Ctrl+Alt+Backspace. Not Shut Down:
+# that one is for the whole of nix-server.
 # Steam runs once per user, so starting this closes a Steam that's open on the TV.
 
 { lib, pkgs, ... }:
@@ -92,6 +93,12 @@ let
     '';
   };
 
+  # What Steam runs for Switch to Desktop, its only way out inside gamescope (it hides
+  # Exit Steam there). SteamOS has this command; without it Steam hangs.
+  switch-to-desktop = pkgs.writeShellScriptBin "steamos-session-select" ''
+    exec ${pkgs.systemd}/bin/systemctl --user --no-block stop monitor-game
+  '';
+
   # Runs inside gamescope, which sets LIBEI_SOCKET to its input socket
   inside = pkgs.writeShellScript "monitor-game-inside" ''
     ${monitor-input}/bin/monitor-input \
@@ -99,6 +106,7 @@ let
       --socket "$LIBEI_SOCKET" \
       --vendor 046d \
       --stop-command "systemctl --user stop monitor-game" &
+    export PATH=${switch-to-desktop}/bin:$PATH
     exec steam -gamepadui
   '';
 
