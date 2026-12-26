@@ -25,6 +25,7 @@
       "x-systemd.mount-timeout=5s"
       "uid=1000"
       "gid=100"
+      "noserverino"
     ]
     ++ (
       if readOnly then
