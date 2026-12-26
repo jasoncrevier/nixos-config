@@ -17,6 +17,20 @@ let
     categories = [ "Game" ];
   };
 
+  # Jellyfin and VacuumTube read game controllers themselves, Jellyfin even in the
+  # background, so the Steam Controller would drive them during a game on the monitor
+  # (monitor-game.nix). Without that they still get a controller's d-pad, OK and Back
+  # as keys from Bigscreen, which turns that off while the game runs.
+  jellyfin-desktop = pkgs.jellyfin-desktop.overrideAttrs (old: {
+    cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DENABLE_SDL2=OFF" ];
+  });
+  vacuum-tube = pkgs.vacuum-tube.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace src/preload/util/controller.js \
+        --replace-fail 'navigator.getGamepads()' '[]'
+    '';
+  });
+
   # Crave has no Linux app, so the tile opens Crave's connected-TV web app (the 10-foot
   # UI its Xbox app loads in a WebView2; found via that app's initialUri) as a
   # full-screen Chrome app window. Crave builds it once per platform host. The Fire TV
@@ -153,14 +167,14 @@ let
     name = "youtube";
     process = "VacuumTube";
     window = "vacuumtube";
-    command = "${pkgs.vacuum-tube}/bin/VacuumTube";
+    command = "${vacuum-tube}/bin/VacuumTube";
   };
   # Same flags as the Jellyfin tile below
   tv-open-jellyfin = mkTvOpen {
     name = "jellyfin";
     process = "jellyfin-desktop";
     window = "jellyfin";
-    command = "${pkgs.jellyfin-desktop}/bin/jellyfin-desktop --fullscreen --tv --platform xcb";
+    command = "${jellyfin-desktop}/bin/jellyfin-desktop --fullscreen --tv --platform xcb";
   };
 
   # Makes the Chromecast remote's mic button send a key: it only does once the host
@@ -199,8 +213,8 @@ in
   # Big Picture is one tile on it rather than autostarting over the top
   home.packages = [
     steam-bigpicture
-    pkgs.jellyfin-desktop
-    pkgs.vacuum-tube
+    jellyfin-desktop
+    vacuum-tube
     crave-tile
   ];
 

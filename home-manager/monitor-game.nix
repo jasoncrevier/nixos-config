@@ -10,6 +10,8 @@
 #   tv-close-apps leave the game alone
 # - monitor-input takes the Bluetooth keyboard and mouse away from Plasma and hands
 #   them straight to gamescope (see scripts/monitor-input.py)
+# - Steam reads the Steam Controller itself. Bigscreen stops listening to controllers
+#   meanwhile, and Jellyfin and VacuumTube never do (nix-server-tv-home.nix)
 # - Game sound goes to the monitor, everything else stays on the TV
 #
 # Start: Ctrl+Alt+G on the Bluetooth keyboard, or the "Steam on the monitor" tile.
@@ -57,6 +59,13 @@ let
     }
   '';
 
+  # Whether Bigscreen turns controller buttons into keys for the TV. It remembers this
+  # across restarts, so tv-only also turns it back on.
+  tvControllers = on: ''
+    qdbus org.kde.plasma.bigscreen.inputhandler /InputHandler \
+      org.kde.plasma.bigscreen.inputhandler.gameControllerEnabled ${lib.boolToString on} || true
+  '';
+
   # At login: monitor off, and the TV's sound really on the TV. With two screens on the
   # card, PipeWire would otherwise pick whichever HDMI output comes first.
   tv-only = pkgs.writeShellApplication {
@@ -65,6 +74,7 @@ let
       coreutils
       jq
       kdePackages.libkscreen # kscreen-doctor
+      kdePackages.qttools # qdbus
       pulseaudio # pactl
     ];
     text = ''
@@ -72,6 +82,11 @@ let
       if grep -qx connected /sys/class/drm/card*-${monitor}/status; then
         kscreen-doctor output.${tv}.enable output.${tv}.priority.1 output.${monitor}.disable || true
       fi
+      for _ in $(seq 10); do
+        qdbus org.kde.plasma.bigscreen.inputhandler >/dev/null 2>&1 && break
+        sleep 1
+      done
+      ${tvControllers true}
 
       for _ in $(seq 10); do
         while read -r card active n name; do
@@ -104,7 +119,8 @@ let
     ${monitor-input}/bin/monitor-input \
       --libei ${lib.getLib pkgs.libei}/lib/libei.so.1 \
       --socket "$LIBEI_SOCKET" \
-      --vendor 046d \
+      --device 0005:046d \
+      --device "*:28de" \
       --stop-command "systemctl --user stop monitor-game" &
     export PATH=${switch-to-desktop}/bin:$PATH
     exec steam -gamepadui
@@ -137,6 +153,7 @@ let
         done
       fi
 
+      ${tvControllers false}
       kscreen-doctor output.${tv}.priority.1 output.${monitor}.enable output.${monitor}.priority.2
       for _ in $(seq 20); do
         grep -qx enabled /sys/class/drm/card*-${monitor}/enabled && break
@@ -179,6 +196,7 @@ let
     ];
     text = ''
       qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript monitor-game >/dev/null || true
+      ${tvControllers true}
       pactl list short modules | awk '/sink_name=${sink} / { print $1 }' | while read -r id; do
         pactl unload-module "$id" || true
       done

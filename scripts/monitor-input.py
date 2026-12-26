@@ -1,4 +1,4 @@
-"""Give the Bluetooth keyboard and mouse to the game on nix-server's monitor only.
+"""Give some keyboards and mice to the game on nix-server's monitor only.
 
 monitor-game runs Steam in a gamescope window on the DisplayPort monitor, inside
 the TV's own Plasma session. That session has one keyboard focus, and it stays with
@@ -10,12 +10,17 @@ Devices can come and go (they sleep): each is grabbed when it shows up, once no 
 held, so Plasma never misses a key release. When this script stops, they go back to
 Plasma. Ctrl+Alt+Backspace runs --stop-command, the way out of a hung game.
 
-Usage: monitor-input --libei libei.so.1 --socket PATH --vendor 046d --stop-command CMD
+Gamepads are left alone: Steam reads those itself. A Steam Controller also poses as a
+keyboard and mouse whenever Steam isn't using it as a gamepad, and that part is taken.
+
+Usage: monitor-input --libei libei.so.1 --socket PATH --stop-command CMD
+           --device 0005:046d --device '*:28de'    (bus:vendor, as in sysfs)
 """
 
 import argparse
 import asyncio
 import ctypes
+import fnmatch
 import os
 import shlex
 import subprocess
@@ -182,24 +187,33 @@ class Router:
             dev.close()
 
 
-def input_id(path):
-    """(bus, vendor) from sysfs. Opening and closing every device to ask it could
-    hold up the mouse."""
-    ids = f"/sys/class/input/{os.path.basename(path)}/device/id"
+def wanted(path, patterns):
+    """Whether this is a keyboard or mouse that matches a bus:vendor pattern. Asks
+    sysfs: opening and closing every device to find out could hold up the mouse."""
+    device = f"/sys/class/input/{os.path.basename(path)}/device"
+
+    def attr(name):
+        with open(f"{device}/{name}") as f:
+            return f.read().strip()
+
     try:
-        return tuple(int(open(f"{ids}/{name}").read(), 16) for name in ("bustype", "vendor"))
+        ident = f"{attr('id/bustype')}:{attr('id/vendor')}"
+        moves = attr("capabilities/rel") != "0"
+        # 64-bit words, highest first; the last one has the ordinary keys
+        types = int(attr("capabilities/key").split()[-1], 16) >> e.KEY_ENTER & 1
     except OSError:
-        return None
+        return False
+    return bool(moves or types) and any(fnmatch.fnmatch(ident, p) for p in patterns)
 
 
-async def watch(router, vendor):
-    """Grab this vendor's Bluetooth keyboards and mice, picking up reconnects."""
+async def watch(router, patterns):
+    """Grab the matching keyboards and mice, picking up reconnects."""
     reading = {}
     while True:
         for path in evdev.list_devices():
             if path in reading and not reading[path].done():
                 continue
-            if input_id(path) != (e.BUS_BLUETOOTH, vendor):
+            if not wanted(path, patterns):
                 continue
             try:
                 dev = evdev.InputDevice(path)
@@ -229,7 +243,7 @@ async def main(args):
             gone.set()
 
     asyncio.get_running_loop().add_reader(gamescope.fd, readable)
-    watcher = asyncio.create_task(watch(router, args.vendor))
+    watcher = asyncio.create_task(watch(router, args.device))
     await gone.wait()
     log("gamescope went away")
     watcher.cancel()
@@ -239,6 +253,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--libei", required=True, help="path of libei.so.1")
     ap.add_argument("--socket", required=True, help="gamescope's input socket")
-    ap.add_argument("--vendor", required=True, type=lambda v: int(v, 16), help="USB vendor ID, hex")
+    ap.add_argument("--device", required=True, action="append", help="bus:vendor in hex, * for any")
     ap.add_argument("--stop-command", required=True, help="what Ctrl+Alt+Backspace runs")
     asyncio.run(main(ap.parse_args()))
