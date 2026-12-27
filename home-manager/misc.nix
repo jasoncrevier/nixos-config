@@ -45,11 +45,19 @@ in
   # The file must be a plain writable file: Tuta only counts it if it can write to it, so a
   # home-manager symlink into the read-only store makes it ask again and crash on saving.
   # The activation also clears any launcher and icons Tuta already wrote.
+  #
+  # Since nixpkgs 2026-12-26 the package sets APPIMAGE=tutanota-desktop, so Tuta writes that
+  # stable name into the opt-out file itself, and its src is already the extracted AppImage
+  # (extracting it again broke the Dec 27 fleet-update). Its passthru.sources marks the new
+  # package; the older one needs the extracted binary's store path.
   home.activation.tutaNoIntegration =
     let
       tuta = pkgs.tutanota-desktop;
-      extracted = pkgs.appimageTools.extract { inherit (tuta) pname version src; };
-      binary = "${extracted}/tutanota-desktop";
+      binary =
+        if tuta ? sources then
+          "tutanota-desktop"
+        else
+          "${pkgs.appimageTools.extract { inherit (tuta) pname version src; }}/tutanota-desktop";
     in
     lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       optout="''${XDG_CONFIG_HOME:-$HOME/.config}/tuta_integration/no_integration"

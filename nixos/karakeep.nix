@@ -10,6 +10,12 @@ in
 
   sops.secrets.karakeep_env.owner = "karakeep";
 
+  # nixpkgs 2026-12-26 marks pnpm 11.27.0 insecure (CVE-2026-151531/-151532), but Karakeep's
+  # package still pins it, so nix-server stopped evaluating (Dec 27 fleet-update). pnpm only
+  # runs at build time, to build Karakeep from its locked dependencies; nothing runs it later.
+  # Remove once nixpkgs' Karakeep moves to a newer pnpm.
+  nixpkgs.config.permittedInsecurePackages = [ "pnpm-11.27.0" ];
+
   services.karakeep = {
     enable = true;
     environmentFile = karakeep_env;

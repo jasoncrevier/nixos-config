@@ -164,6 +164,9 @@ in
     # (2026-12-20). cache.nixos.org recovers by resuming, but cache.nixos-cuda.org's
     # multi-GB CUDA libraries can't resume, so one dropped stream failed the whole update.
     http2 = false;
+    # Build from source when a cache can't deliver a path instead of failing the host: on
+    # 2026-12-27 a 15 s connect timeout to cache.nixos-cuda.org failed grunt's whole build.
+    fallback = true;
   };
 
   # Each of nix-server's own generations pins a ~35-42 GB closure (CUDA for Ollama, Immich and

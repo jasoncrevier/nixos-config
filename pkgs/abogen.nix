@@ -18,7 +18,17 @@
 let
   python = python3.override {
     self = python;
-    packageOverrides = final: prev: lib.optionalAttrs cudaSupport { torch = prev.torch-bin; };
+    packageOverrides =
+      final: prev:
+      {
+        # Python 3.14 starts multiprocessing with forkserver, so this test's lambda sometimes
+        # can't be pickled (failed the 2026-12-20 lock update). spacy builds here, not from the
+        # cache, because torch is swapped.
+        spacy = prev.spacy.overridePythonAttrs (old: {
+          disabledTests = (old.disabledTests or [ ]) ++ [ "test_span_ruler_multiprocessing" ];
+        });
+      }
+      // lib.optionalAttrs cudaSupport { torch = prev.torch-bin; };
   };
   ps = python.pkgs;
 in
