@@ -34,6 +34,7 @@ in
     ../sunshine.nix
     ../systemd-boot.nix
     ../tailscale.nix
+    ../tv-quota.nix
     ../valheim.nix
     ../wyoming.nix
 
