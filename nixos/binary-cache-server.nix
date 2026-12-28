@@ -178,6 +178,12 @@ in
     download-attempts = 10;
   };
 
+  # The builds run in nix-daemon, not in fleet-update's unit, so its Nice/IOSchedulingClass
+  # never reached them. Compiling Inkscape on 2026-12-28 stalled the Minecraft server for 60 s
+  # and its watchdog crashed it; at idle priority the builds only use what's left over.
+  nix.daemonCPUSchedPolicy = "idle";
+  nix.daemonIOSchedClass = "idle";
+
   # Each of nix-server's own generations pins a ~35-42 GB closure (CUDA for Ollama, Immich and
   # abogen); keep fewer than base.nix does, and clean daily: a busy week of deploys left 14
   # generations pinned, and the Sunday lock update then ran the disk to 0 bytes (2026-12-20).

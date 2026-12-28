@@ -27,6 +27,12 @@ let
         spacy = prev.spacy.overridePythonAttrs (old: {
           disabledTests = (old.disabledTests or [ ]) ++ [ "test_span_ruler_multiprocessing" ];
         });
+        # Pulled in through spacy-loggers -> wandb. With nixpkgs' ffmpeg 9 this one test can't
+        # parse `ffmpeg -i`'s output for a transparent WebM (failed the 2026-12-28 lock update;
+        # cache.nixos.org has no build of it either, so it's broken upstream too).
+        moviepy = prev.moviepy.overridePythonAttrs (old: {
+          disabledTests = (old.disabledTests or [ ]) ++ [ "test_read_transparent_video" ];
+        });
       }
       // lib.optionalAttrs cudaSupport { torch = prev.torch-bin; };
   };
