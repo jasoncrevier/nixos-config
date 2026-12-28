@@ -60,7 +60,11 @@ let
         echo "linux-plugins $plugins isn't in the store: run plugins-update on a workstation"
       fi
 
-      hosts=$(nix eval --json .#nixosConfigurations --apply builtins.attrNames | jq -r '.[]')
+      # surface first: its kernel is compiled here (no cache has it) and needs ~30 GB of build
+      # space. Built last, it found the disk full of the other hosts' new builds, which the GC
+      # can't touch; built first, the GC can still clear the old builds to make room.
+      hosts=$(nix eval --json .#nixosConfigurations --apply builtins.attrNames |
+        jq -r 'sort_by(. != "surface") | .[]')
 
       # The disk can't hold every host's old and new builds at once, so let the GC take the
       # old ones as it needs room. If the update fails, the workstations miss the cache
@@ -167,6 +171,11 @@ in
     # Build from source when a cache can't deliver a path instead of failing the host: on
     # 2026-12-27 a 15 s connect timeout to cache.nixos-cuda.org failed grunt's whole build.
     fallback = true;
+    # A fetched source has no derivation to fall back on, so it has to download. Overnight
+    # 2026-12-27 both caches had bursts of 15 s connect timeouts and one such source failed
+    # after Nix's 5 tries; be more patient than the defaults (15 s, 5 attempts).
+    connect-timeout = 60;
+    download-attempts = 10;
   };
 
   # Each of nix-server's own generations pins a ~35-42 GB closure (CUDA for Ollama, Immich and
