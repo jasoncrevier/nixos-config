@@ -25,6 +25,7 @@ in
     ../jellyfin.nix
     ../karakeep.nix
     ../minecraft.nix
+    ../nextcloud-mcp.nix
     ../nvidia.nix
     ../plasma.nix
     ../project-zomboid.nix
@@ -210,6 +211,7 @@ in
     "open-webui"
     "pi-config-pull"
     "bitwarden-backup-reminder"
+    "podman-nextcloud-mcp"
     "podman-project-zomboid"
     "steam@"
     "valheim"
