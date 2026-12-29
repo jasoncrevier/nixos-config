@@ -25,6 +25,7 @@
     ../tailscale.nix
     ../wallabag.nix
 
+    ../../scripts/home-address-checkin.nix
     ../../scripts/navidrome-likes-to-listenbrainz.nix
     ../../scripts/obsidian-notifications.nix
   ];
@@ -50,6 +51,7 @@
 
   # ntfy alert when any of these fail (see failure-alerts.nix)
   failureAlerts.services = [
+    "home-address-checkin"
     "homebox"
     "kosync"
     "music-assistant"
