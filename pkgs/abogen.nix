@@ -12,6 +12,8 @@
   fetchPypi,
   ffmpeg,
   espeak-ng,
+  mupdf,
+  fetchDebianPatch,
   cudaSupport ? false,
 }:
 
@@ -33,8 +35,34 @@ let
         moviepy = prev.moviepy.overridePythonAttrs (old: {
           disabledTests = (old.disabledTests or [ ]) ++ [ "test_read_transparent_video" ];
         });
+        # mupdf's Python bindings don't build with nixpkgs' libclang 23 (failed the 2026-12-28
+        # lock update). Same Debian patch as nixpkgs 045dd602; skipped once nixpkgs has it.
+        pymupdf = prev.pymupdf.override {
+          mupdf = mupdf.overrideAttrs (
+            old:
+            let
+              isFix = p: lib.hasInfix "llvm23" (p.name or "");
+            in
+            {
+              patches =
+                (old.patches or [ ])
+                ++
+                  lib.optional (!lib.any isFix old.patches && lib.versionAtLeast old.version "1.28.5")
+                    (fetchDebianPatch {
+                      pname = "mupdf";
+                      version = "1.28.2+ds1";
+                      debianRevision = "4";
+                      patch = "0023-fix-ftbfs-with-llvm23.diff";
+                      hash = "sha256-sfWf+eBbJgaQBxv8AlulaMR6EOqVO4SNCx+odUTVT84=";
+                    });
+            }
+          );
+        };
       }
-      // lib.optionalAttrs cudaSupport { torch = prev.torch-bin; };
+      // lib.optionalAttrs cudaSupport {
+        # The CUDA wheel calls itself 2.15.0+cu132, which nixpkgs' metadata check rejects
+        torch = prev.torch-bin.overridePythonAttrs { dontCheckPythonMetadata = true; };
+      };
   };
   ps = python.pkgs;
 in

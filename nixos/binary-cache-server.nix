@@ -76,7 +76,8 @@ let
       failed=()
       for host in $hosts; do
         echo "Building $host"
-        nix build --print-build-logs \
+        # --keep-going: one run shows every broken package, not just the first
+        nix build --print-build-logs --keep-going \
           --out-link "${stateDir}/$host" \
           ".#nixosConfigurations.$host.config.system.build.toplevel" \
           || failed+=("$host")
