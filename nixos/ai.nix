@@ -24,6 +24,15 @@
     port = 8083;
   };
 
+  # Open WebUI checks automation and calendar schedules in a helper it starts as
+  # `python -m anyio.to_process`. nixpkgs' wrapper only gives the main process its libraries, so
+  # the helper can't find anyio and saving fails with an empty "Invalid RRULE:". The helper gets
+  # the rest of the paths from the main process. Set on the unit because
+  # services.open-webui.environment would drop the module's telemetry opt-outs.
+  systemd.services.open-webui.environment.PYTHONPATH = pkgs.python3Packages.makePythonPath [
+    pkgs.python3Packages.anyio
+  ];
+
   # The tests of two of Open WebUI's OpenTelemetry tracing packages fail with nixpkgs' newer
   # SQLAlchemy and FastAPI, which blocked the 2026-12-28 lock update. Open WebUI only loads them
   # with ENABLE_OTEL (not set here), so skip the tests; tracing itself may not work.
