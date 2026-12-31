@@ -3,9 +3,10 @@
 
 Runs on nix-server, published on 127.0.0.1 only. It works inside its own
 staging clones (HOMELAB_MCP_ROOT) and builds into a private Nix store on the
-dedicated SSD (HOMELAB_MCP_STORE). It has no credentials that can push, and
-nothing it builds ever reaches /nix/store — which is what keeps Harmonia's
-signed cache out of reach.
+dedicated SSD (HOMELAB_MCP_STORE). The deploy key can push to homelab-notes
+and nothing else — nixos-config has no credentials, so the flake is only ever
+staged on agent/* branches. Nothing it builds reaches /nix/store, which is
+what keeps Harmonia's signed cache out of reach.
 
 Every request needs "Authorization: Bearer" plus the HOMELAB_MCP_TOKEN value.
 """
@@ -172,6 +173,8 @@ def patch_file(repo: str, path: str, find: str, replace: str) -> str:
 @mcp.tool()
 def stage_change(repo: str, slug: str, message: str) -> str:
     """Commit the working-tree changes onto a new agent/ branch named by slug."""
+    if repo == "homelab-notes":
+        raise ValueError("homelab-notes is written in place: use update_punch_item")
     if not BRANCH_RE.match(slug):
         raise ValueError("slug must be lowercase [a-z0-9._-]")
     branch = f"agent/{slug}"
@@ -304,18 +307,59 @@ def read_punch_list(status: str = "open", host: str = "", priority: str = "",
 
 
 @mcp.tool()
-def stage_punch_note(item: str, note: str) -> str:
-    """Append a dated note to a punch-list item (writes punch-list.json)."""
+def update_punch_item(item: str, note: str = "", status: str = "",
+                      priority: str = "") -> str:
+    """Change one punch-list item (note / status / priority), commit to main and push.
+
+    The only write path into homelab-notes. The deploy key has write access to
+    that one repo, so the ledger is updated in place instead of being staged
+    on a branch.
+    """
+    repo = "homelab-notes"
+    if _git(repo, "status", "--porcelain"):
+        raise ValueError("clone is dirty; call sync_clone first")
+    _git(repo, "fetch", "--prune", "origin")
+    _git(repo, "reset", "--hard", "origin/main")
+
     p, data = _ledger()
-    for i in data["items"]:
-        if i["id"] == item:
-            stamp = time.strftime("%Y-%m-%d")
-            i["notes"] = (i.get("notes", "") + f"\n\n{stamp}: {note}").strip()
-            p.write_text(_dump_ledger(data))
-            out = f"noted {item}"
-            _audit("stage_punch_note", {"item": item}, out)
-            return out + " — call stage_change('homelab-notes', ...) to commit it"
-    raise ValueError(f"no item {item!r}")
+    ids = [i["id"] for i in data["items"]]
+    target = next((i for i in data["items"] if i["id"] == item), None)
+    if target is None:
+        raise ValueError(f"no item {item!r}")
+
+    changes = []
+    if status:
+        if status not in ("open", "done", "cancelled"):
+            raise ValueError("status must be open, done or cancelled")
+        target["status"] = status
+        target["done"] = time.strftime("%Y-%m-%d") if status == "done" else None
+        changes.append(f"status {status}")
+    if priority:
+        if priority not in ("now", "next", "someday"):
+            raise ValueError("priority must be now, next or someday")
+        target["priority"] = priority
+        changes.append(f"priority {priority}")
+    if note:
+        stamp = time.strftime("%Y-%m-%d")
+        target["notes"] = (target.get("notes", "") + f"\n\n{stamp}: {note}").strip()
+        changes.append("note")
+    if not changes:
+        raise ValueError("nothing to change: pass note, status and/or priority")
+
+    # belt and braces: a bug here must not lose items
+    if [i["id"] for i in data["items"]] != ids:
+        raise ValueError("item ids would change; refusing")
+
+    p.write_text(_dump_ledger(data))
+    _git(repo, "add", "punch-list.json")
+    _git(repo, "-c", "user.name=homelab-mcp",
+         "-c", "user.email=homelab-mcp@nix-server",
+         "commit", "-m", f"punch list: {item} — " + ", ".join(changes))
+    _git(repo, "push", "origin", "main")
+    out = _git(repo, "log", "-1", "--oneline")
+    _audit("update_punch_item", {"item": item, "status": status,
+                                 "priority": priority, "note": bool(note)}, out)
+    return f"committed and pushed: {out}"
 
 
 # ---------------------------------------------------------------- commands
