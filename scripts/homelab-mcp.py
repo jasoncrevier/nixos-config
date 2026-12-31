@@ -261,7 +261,7 @@ def _dump_ledger(data):
             inner = ", ".join(f'"{k}": {json.dumps(x, ensure_ascii=False)}'
                               for k, x in v.items())
             return "{ " + inner + " }"
-        return json.dumps(v, ensure_ascii=False)
+        return json.dumps(v)
 
     out = ["{"]
     for k, v in data.items():
@@ -272,8 +272,7 @@ def _dump_ledger(data):
     items = data["items"]
     for i, item in enumerate(items):
         sep = "," if i < len(items) - 1 else ""
-        out.append("    " + json.dumps(item, ensure_ascii=False,
-                                       separators=(",", ":")) + sep)
+        out.append("    " + json.dumps(item, separators=(",", ":")) + sep)
     out.append("  ]")
     out.append("}")
     return "\n".join(out) + "\n"
