@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""homelab-mcp: scoped machine access for Open WebUI's Homelab Loop model.
+
+Runs on nix-server, published on 127.0.0.1 only. It works inside its own
+staging clones (HOMELAB_MCP_ROOT) and builds into a private Nix store on the
+dedicated SSD (HOMELAB_MCP_STORE). It has no credentials, cannot push, and
+nothing it builds ever reaches /nix/store — which is what keeps Harmonia's
+signed cache out of reach.
+
+Every request needs "Authorization: Bearer <HOMELAB_MCP_TOKEN>".
+"""
+
+import hmac
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import uvicorn
+from mcp.server.fastmcp import FastMCP
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import PlainTextResponse
+
+ROOT = Path(os.environ["HOMELAB_MCP_ROOT"]).resolve()
+STORE = Path(os.environ["HOMELAB_MCP_STORE"]).resolve()
+LOG = Path(os.environ.get("HOMELAB_MCP_LOG", "/var/log/homelab-mcp/audit.jsonl"))
+HOST = os.environ.get("HOMELAB_MCP_HOST", "127.0.0.1")
+PORT = int(os.environ.get("HOMELAB_MCP_PORT", "8085"))
+
+TOKEN = os.environ.pop("HOMELAB_MCP_TOKEN", "")
+if len(TOKEN) < 32:
+    sys.exit("HOMELAB_MCP_TOKEN is missing or shorter than 32 characters")
+TOKEN = TOKEN.encode()
+
+MAX_OUT = 20_000
+BRANCH_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
+ATTR_RE = re.compile(r"^\.#[A-Za-z0-9.+/-]{1,120}$")
+HOSTS = {"grunt", "nix-server", "office", "thinkpad", "surface"}
+SECRET_RE = re.compile(r"(^|/)(\.sops\.ya?ml|[^/]*secrets[^/]*\.ya?ml)$")
+
+mcp = FastMCP("homelab")
+
+
+def _audit(tool, args, result):
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as fh:
+            fh.write(
+                json.dumps(
+                    {
+                        "ts": time.time(),
+                        "tool": tool,
+                        "args": {k: str(v)[:300] for k, v in args.items()},
+                        "result": str(result)[:1000],
+                    }
+                )
+                + "\n"
+            )
+    except OSError:
+        pass
+
+
+def _repo(name):
+    p = (ROOT / name).resolve()
+    if p.parent != ROOT or not (p / ".git").exists():
+        raise ValueError(f"unknown repo {name!r}")
+    return p
+
+
+def _path(repo, rel, write=False):
+    base = _repo(repo)
+    p = (base / rel).resolve()
+    if p != base and base not in p.parents:
+        raise ValueError("path escapes the repo")
+    inner = p.relative_to(base)
+    if ".git" in inner.parts:
+        raise ValueError("refusing to touch .git")
+    if write and SECRET_RE.search(str(inner)):
+        raise ValueError("refusing to write a secrets file")
+    return p
+
+
+def _git(repo, *args, check=True):
+    r = subprocess.run(
+        ["git", "-C", str(_repo(repo)), *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if check and r.returncode != 0:
+        raise ValueError((r.stderr or r.stdout).strip()[:500] or "git failed")
+    return (r.stdout + r.stderr).strip()[:MAX_OUT]
+
+
+# ---------------------------------------------------------------- reading
+
+
+@mcp.tool()
+def list_repos() -> str:
+    """List the staging clones this service can see."""
+    out = "\n".join(sorted(d.name for d in ROOT.iterdir() if (d / ".git").exists()))
+    _audit("list_repos", {}, out)
+    return out
+
+
+@mcp.tool()
+def list_dir(repo: str, path: str = ".") -> str:
+    """List a directory inside a staging clone."""
+    p = _path(repo, path)
+    out = "\n".join(
+        f"{e.name}{'/' if e.is_dir() else ''}"
+        for e in sorted(p.iterdir(), key=lambda e: e.name)
+    )[:MAX_OUT]
+    _audit("list_dir", {"repo": repo, "path": path}, out)
+    return out
+
+
+@mcp.tool()
+def read_file(repo: str, path: str, start_line: int = 1, end_line: int = 400) -> str:
+    """Read lines from a text file in a staging clone."""
+    lines = _path(repo, path).read_text(errors="replace").splitlines()
+    out = "\n".join(
+        f"{i}\t{l}" for i, l in enumerate(lines, 1) if start_line <= i <= end_line
+    )[:MAX_OUT]
+    _audit("read_file", {"repo": repo, "path": path}, out[:200])
+    return out
+
+
+@mcp.tool()
+def grep(repo: str, pattern: str, path: str = ".") -> str:
+    """Regex search across a staging clone (skips .git)."""
+    rx = re.compile(pattern)
+    hits = []
+    for f in _path(repo, path).rglob("*"):
+        if not f.is_file() or ".git" in f.parts or f.stat().st_size > 2_000_000:
+            continue
+        try:
+            for i, line in enumerate(f.read_text(errors="replace").splitlines(), 1):
+                if rx.search(line):
+                    hits.append(f"{f.relative_to(_repo(repo))}:{i}: {line[:200]}")
+        except OSError:
+            pass
+        if len(hits) > 400:
+            break
+    out = "\n".join(hits) or "(no matches)"
+    _audit("grep", {"repo": repo, "pattern": pattern}, out[:200])
+    return out
+
+
+# ---------------------------------------------------------------- editing
+
+
+@mcp.tool()
+def patch_file(repo: str, path: str, find: str, replace: str) -> str:
+    """Replace one exact, unique occurrence of `find` in a file."""
+    p = _path(repo, path, write=True)
+    text = p.read_text()
+    n = text.count(find)
+    if n == 0:
+        raise ValueError("search text not found")
+    if n > 1:
+        raise ValueError(f"search text is ambiguous ({n} matches); include more context")
+    p.write_text(text.replace(find, replace, 1))
+    out = f"patched {path} ({len(find)} -> {len(replace)} chars)"
+    _audit("patch_file", {"repo": repo, "path": path}, out)
+    return out
+
+
+@mcp.tool()
+def stage_change(repo: str, slug: str, message: str) -> str:
+    """Commit the working-tree changes onto a new agent/<slug> branch."""
+    if not BRANCH_RE.match(slug):
+        raise ValueError("slug must be lowercase [a-z0-9._-]")
+    branch = f"agent/{slug}"
+    if _git(repo, "branch", "--list", branch):
+        raise ValueError(f"{branch} already exists")
+    if not _git(repo, "status", "--porcelain"):
+        raise ValueError("nothing to commit")
+    base = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    _git(repo, "checkout", "-b", branch)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", message)
+    out = _git(repo, "show", "--stat", "--oneline", "HEAD")
+    _git(repo, "checkout", base)
+    _audit("stage_change", {"repo": repo, "slug": slug}, out[:200])
+    return f"{branch} staged:\n{out}"
+
+
+@mcp.tool()
+def sync_clone(repo: str) -> str:
+    """Fetch origin and reset the clone's main to it (clone only)."""
+    if _git(repo, "status", "--porcelain"):
+        raise ValueError("working tree is dirty; stage the change first")
+    _git(repo, "fetch", "--prune", "origin")
+    _git(repo, "reset", "--hard", "origin/main")
+    out = _git(repo, "log", "-1", "--oneline")
+    _audit("sync_clone", {"repo": repo}, out)
+    return out
+
+
+# ---------------------------------------------------------------- git
+
+
+@mcp.tool()
+def git_status(repo: str) -> str:
+    """Show status and current branch of a staging clone."""
+    out = _git(repo, "status", "--short", "--branch")
+    _audit("git_status", {"repo": repo}, out[:200])
+    return out
+
+
+@mcp.tool()
+def git_log(repo: str, n: int = 15) -> str:
+    """Recent commits in a staging clone."""
+    out = _git(repo, "log", f"-{n}", "--oneline", "--decorate")
+    _audit("git_log", {"repo": repo}, out[:200])
+    return out
+
+
+@mcp.tool()
+def git_diff(repo: str, ref: str = "HEAD") -> str:
+    """Diff of the working tree, or of a branch, against a ref."""
+    out = _git(repo, "diff", ref)
+    _audit("git_diff", {"repo": repo, "ref": ref}, out[:200])
+    return out or "(no differences)"
+
+
+@mcp.tool()
+def list_staged_branches(repo: str) -> str:
+    """Agent branches awaiting review, oldest first."""
+    out = _git(repo, "branch", "--list", "agent/*", "--sort=-committerdate",
+               "--format=%(refname:short)  %(committerdate:short)  %(subject)")
+    _audit("list_staged_branches", {"repo": repo}, out[:200])
+    return out or "(nothing staged)"
+
+
+# ---------------------------------------------------------------- ledger
+
+
+def _ledger():
+    p = ROOT / "homelab-notes" / "punch-list.json"
+    return p, json.loads(p.read_text())
+
+
+@mcp.tool()
+def read_punch_list(status: str = "open", host: str = "", priority: str = "",
+                    item: str = "") -> str:
+    """Read the punch-list ledger. item="pl-112" returns that one item in full."""
+    _, data = _ledger()
+    items = data["items"]
+    if item:
+        one = [i for i in items if i["id"] == item]
+        if not one:
+            raise ValueError(f"no item {item!r}")
+        return json.dumps(one[0], indent=2)
+    rows = items
+    if status and status != "all":
+        rows = [i for i in rows if i["status"] == status]
+    if priority:
+        rows = [i for i in rows if i["priority"] == priority]
+    if host:
+        rows = [i for i in rows if host in i.get("hosts", [])]
+    out = "\n".join(
+        f"{i['id']}  [{i['priority'] or '-':7}]  {i['title']}" for i in rows
+    ) or "(none)"
+    _audit("read_punch_list", {"status": status, "host": host, "item": item}, out[:200])
+    return out
+
+
+@mcp.tool()
+def stage_punch_note(item: str, note: str) -> str:
+    """Append a dated note to a punch-list item (writes punch-list.json)."""
+    p, data = _ledger()
+    for i in data["items"]:
+        if i["id"] == item:
+            stamp = time.strftime("%Y-%m-%d")
+            i["notes"] = (i.get("notes", "") + f"\n\n{stamp}: {note}").strip()
+            p.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            out = f"noted {item}"
+            _audit("stage_punch_note", {"item": item}, out)
+            return out + " — call stage_change('homelab-notes', ...) to commit it"
+    raise ValueError(f"no item {item!r}")
+
+
+# ---------------------------------------------------------------- commands
+
+
+def _attr(a):
+    if not ATTR_RE.match(a):
+        raise ValueError("expected a flake attribute like .#bitwig-studio6")
+    return a
+
+
+def _sysattr(h):
+    if h not in HOSTS:
+        raise ValueError(f"host must be one of {sorted(HOSTS)}")
+    return f".#nixosConfigurations.{h}.config.system.build.toplevel"
+
+
+@mcp.tool()
+def run_check(cmd: str, arg: str = "") -> str:
+    """Run an allowlisted command: eval_check, nix_fmt, dry_run, build,
+    system_dry, system_build. arg is a flake attr or a host name."""
+    argv = {
+        "eval_check": ["nix", "flake", "check", "--no-build"],
+        "nix_fmt": ["nix", "fmt"],
+        "dry_run": lambda: ["nix", "build", "--dry-run", _attr(arg)],
+        "build": lambda: ["nix", "build", "--store", str(STORE), "--no-link",
+                          "--option", "sandbox", "relaxed", _attr(arg)],
+        "system_dry": lambda: ["nix", "build", "--dry-run", _sysattr(arg)],
+        "system_build": lambda: ["nix", "build", "--store", str(STORE), "--no-link",
+                                 "--option", "sandbox", "relaxed", _sysattr(arg)],
+    }.get(cmd)
+    if argv is None:
+        raise ValueError(f"not allowlisted: {cmd}")
+    if callable(argv):
+        argv = argv()
+    r = subprocess.run(argv, cwd=str(ROOT / "nixos-config"), capture_output=True,
+                       text=True, timeout=3600)
+    out = (r.stdout + r.stderr)[-MAX_OUT:]
+    _audit("run_check", {"cmd": cmd, "arg": arg}, out[:500])
+    return f"exit {r.returncode}\n{out}"
+
+
+# ---------------------------------------------------------------- auth + run
+
+
+class RequireToken(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        sent = request.headers.get("authorization", "").encode()
+        if not hmac.compare_digest(sent, b"Bearer " + TOKEN):
+            return PlainTextResponse("Unauthorized\n", status_code=401)
+        return await call_next(request)
+
+
+app = mcp.streamable_http_app()
+app.add_middleware(RequireToken)
+
+if __name__ == "__main__":
+    uvicorn.run(app, host=HOST, port=PORT, log_level="info")

@@ -1,0 +1,121 @@
+# Scoped machine access for Open WebUI's Homelab Loop model.
+#
+# The agent works in its own staging clones and builds into a private Nix store
+# on the dedicated SSD, so nothing it builds reaches /nix/store and Harmonia's
+# signed cache stays out of reach. It cannot push: stage_change is the only way
+# it writes, and the one credential it holds is a READ-ONLY deploy key.
+#
+# In server-secrets.yaml:
+#   homelab_mcp_env = "HOMELAB_MCP_TOKEN=<32+ random characters>"  (same in Open WebUI)
+#   homelab_git_key = the private half of the read-only deploy key for homelab-notes
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  python = pkgs.python3.withPackages (p: [
+    p.mcp
+    p.uvicorn
+  ]);
+  store = "/var/lib/homelab-mcp-store";
+  work = "/var/lib/homelab-mcp/work";
+  key = "/run/homelab-mcp/id_ed25519";
+  sshcmd =
+    "ssh -i ${key} -o IdentitiesOnly=yes "
+    + "-o UserKnownHostsFile=/var/lib/homelab-mcp/known_hosts "
+    + "-o StrictHostKeyChecking=accept-new";
+in
+{
+  # The 440 GB SSD, moved from office on 2026-12-31.
+  fileSystems.${store} = {
+    device = "/dev/disk/by-uuid/6d20d237-a5db-4cc4-aed4-bd75affac80c";
+    fsType = "ext4";
+    options = [
+      "noatime"
+      "nofail"
+      "x-systemd.device-timeout=10"
+    ];
+  };
+
+  sops.secrets.homelab_mcp_env = {
+    sopsFile = ../server-secrets.yaml;
+    restartUnits = [ "homelab-mcp.service" ];
+  };
+
+  sops.secrets.homelab_git_key = {
+    sopsFile = ../server-secrets.yaml;
+    path = key;
+    owner = "homelab-mcp";
+    group = "homelab-mcp";
+    mode = "0400";
+    restartUnits = [ "homelab-mcp.service" ];
+  };
+
+  users.users.homelab-mcp = {
+    isSystemUser = true;
+    group = "homelab-mcp";
+  };
+  users.groups.homelab-mcp = { };
+
+  systemd.tmpfiles.rules = [
+    "d /run/homelab-mcp 0700 homelab-mcp homelab-mcp -"
+    "d ${store} 0700 homelab-mcp homelab-mcp -"
+    "d ${work} 0750 homelab-mcp homelab-mcp -"
+  ];
+
+  systemd.services.homelab-mcp = {
+    description = "Scoped machine-access MCP server for Open WebUI";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network.target" ];
+    unitConfig.ConditionPathIsMountPoint = store;
+
+    path = [
+      pkgs.git
+      pkgs.openssh
+      pkgs.nix
+      pkgs.coreutils
+    ];
+
+    environment = {
+      HOMELAB_MCP_ROOT = work;
+      HOMELAB_MCP_STORE = store;
+      HOMELAB_MCP_LOG = "/var/log/homelab-mcp/audit.jsonl";
+      HOMELAB_MCP_HOST = "127.0.0.1";
+      HOMELAB_MCP_PORT = "8085";
+      GIT_SSH_COMMAND = sshcmd;
+    };
+
+    serviceConfig = {
+      ExecStart = "${python}/bin/python ${../scripts/homelab-mcp.py}";
+      User = "homelab-mcp";
+      Group = "homelab-mcp";
+      EnvironmentFile = config.sops.secrets.homelab_mcp_env.path;
+      StateDirectory = "homelab-mcp";
+      LogsDirectory = "homelab-mcp";
+      Restart = "on-failure";
+      RestartSec = 10;
+
+      ProtectSystem = "strict";
+      ProtectHome = "tmpfs";
+      InaccessiblePaths = [
+        "/etc/nix/builder_ed25519"
+        "/run/secrets"
+      ];
+      ReadWritePaths = [
+        store
+        "/nix/var/nix/daemon-socket"
+      ];
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      ProtectKernelTunables = true;
+      RestrictAddressFamilies = [
+        "AF_INET"
+        "AF_INET6"
+        "AF_UNIX"
+      ];
+    };
+  };
+}
