@@ -203,6 +203,7 @@ in
 
   # ntfy alert when any of these fail (see failure-alerts.nix)
   failureAlerts.services = [
+    "homelab-mcp"
     "jellyfin"
     "karakeep-web"
     "karakeep-workers"
