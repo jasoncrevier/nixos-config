@@ -88,6 +88,11 @@ in
       HOMELAB_MCP_HOST = "127.0.0.1";
       HOMELAB_MCP_PORT = "8085";
       GIT_SSH_COMMAND = sshcmd;
+      # nix puts its fetcher locks and git cache under $XDG_CACHE_HOME. HOME
+      # is /var/empty (read-only under ProtectHome=tmpfs), so without this
+      # `nix flake check` dies at "creating directory .cache/nix/fetcher-locks"
+      # before evaluating anything.
+      XDG_CACHE_HOME = "/var/cache/homelab-mcp";
     };
 
     serviceConfig = {
@@ -96,6 +101,9 @@ in
       Group = "homelab-mcp";
       EnvironmentFile = config.sops.secrets.homelab_mcp_env.path;
       StateDirectory = "homelab-mcp";
+      # /var/cache/homelab-mcp for nix's client cache (XDG_CACHE_HOME above);
+      # created owned by homelab-mcp and writable under ProtectSystem=strict.
+      CacheDirectory = "homelab-mcp";
       LogsDirectory = "homelab-mcp";
       Restart = "on-failure";
       RestartSec = 10;
