@@ -3,11 +3,11 @@
 
 Runs on nix-server, published on 127.0.0.1 only. It works inside its own
 staging clones (HOMELAB_MCP_ROOT) and builds into a private Nix store on the
-dedicated SSD (HOMELAB_MCP_STORE). It has no credentials, cannot push, and
+dedicated SSD (HOMELAB_MCP_STORE). It has no credentials that can push, and
 nothing it builds ever reaches /nix/store — which is what keeps Harmonia's
 signed cache out of reach.
 
-Every request needs "Authorization: Bearer <HOMELAB_MCP_TOKEN>".
+Every request needs "Authorization: Bearer" plus the HOMELAB_MCP_TOKEN value.
 """
 
 import hmac
@@ -171,7 +171,7 @@ def patch_file(repo: str, path: str, find: str, replace: str) -> str:
 
 @mcp.tool()
 def stage_change(repo: str, slug: str, message: str) -> str:
-    """Commit the working-tree changes onto a new agent/<slug> branch."""
+    """Commit the working-tree changes onto a new agent/ branch named by slug."""
     if not BRANCH_RE.match(slug):
         raise ValueError("slug must be lowercase [a-z0-9._-]")
     branch = f"agent/{slug}"
@@ -181,8 +181,17 @@ def stage_change(repo: str, slug: str, message: str) -> str:
         raise ValueError("nothing to commit")
     base = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
     _git(repo, "checkout", "-b", branch)
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-m", message)
+    try:
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.name=homelab-mcp",
+             "-c", "user.email=homelab-mcp@nix-server",
+             "commit", "-m", message)
+    except Exception:
+        # leave the clone exactly as we found it
+        _git(repo, "reset", "--hard")
+        _git(repo, "checkout", base)
+        _git(repo, "branch", "-D", branch)
+        raise
     out = _git(repo, "show", "--stat", "--oneline", "HEAD")
     _git(repo, "checkout", base)
     _audit("stage_change", {"repo": repo, "slug": slug}, out[:200])
@@ -245,10 +254,35 @@ def _ledger():
     return p, json.loads(p.read_text())
 
 
+def _dump_ledger(data):
+    """Same layout as the committed seed: one item per line, compact."""
+    def val(v):
+        if isinstance(v, dict):
+            inner = ", ".join(f'"{k}": {json.dumps(x, ensure_ascii=False)}'
+                              for k, x in v.items())
+            return "{ " + inner + " }"
+        return json.dumps(v, ensure_ascii=False)
+
+    out = ["{"]
+    for k, v in data.items():
+        if k == "items":
+            continue
+        out.append(f'  "{k}": {val(v)},')
+    out.append('  "items": [')
+    items = data["items"]
+    for i, item in enumerate(items):
+        sep = "," if i < len(items) - 1 else ""
+        out.append("    " + json.dumps(item, ensure_ascii=False,
+                                       separators=(",", ":")) + sep)
+    out.append("  ]")
+    out.append("}")
+    return "\n".join(out) + "\n"
+
+
 @mcp.tool()
 def read_punch_list(status: str = "open", host: str = "", priority: str = "",
                     item: str = "") -> str:
-    """Read the punch-list ledger. item="pl-112" returns that one item in full."""
+    """Read the punch-list ledger. Pass item="pl-112" for one item in full."""
     _, data = _ledger()
     items = data["items"]
     if item:
@@ -278,7 +312,7 @@ def stage_punch_note(item: str, note: str) -> str:
         if i["id"] == item:
             stamp = time.strftime("%Y-%m-%d")
             i["notes"] = (i.get("notes", "") + f"\n\n{stamp}: {note}").strip()
-            p.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            p.write_text(_dump_ledger(data))
             out = f"noted {item}"
             _audit("stage_punch_note", {"item": item}, out)
             return out + " — call stage_change('homelab-notes', ...) to commit it"
