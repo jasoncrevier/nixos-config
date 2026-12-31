@@ -271,6 +271,30 @@ def list_staged_branches(repo: str) -> str:
     return out or "(nothing staged)"
 
 
+@mcp.tool()
+def drop_branch(repo: str, slug: str) -> str:
+    """Delete an agent/<slug> branch from a staging clone.
+
+    Only agent/<slug> branches: the slug is checked against BRANCH_RE, so
+    main and anything else are out of reach. If the branch is the one checked
+    out, the clone switches to main first. The tip is forced-deleted (-D) and
+    its short hash is reported so an unmerged commit can still be recovered
+    from the reflog.
+    """
+    if not BRANCH_RE.match(slug):
+        raise ValueError("slug must be lowercase [a-z0-9._-]")
+    branch = f"agent/{slug}"
+    if not _git(repo, "branch", "--list", branch):
+        raise ValueError(f"{branch} does not exist")
+    tip = _git(repo, "rev-parse", "--short", branch)
+    if _git(repo, "rev-parse", "--abbrev-ref", "HEAD") == branch:
+        _git(repo, "checkout", "main")
+    _git(repo, "branch", "-D", branch)
+    out = f"dropped {branch} (tip was {tip})"
+    _audit("drop_branch", {"repo": repo, "slug": slug}, out)
+    return out
+
+
 # ---------------------------------------------------------------- ledger
 
 
@@ -330,12 +354,17 @@ def read_punch_list(status: str = "open", host: str = "", priority: str = "",
 
 @mcp.tool()
 def update_punch_item(item: str, note: str = "", status: str = "",
-                      priority: str = "") -> str:
-    """Change one punch-list item (note / status / priority), commit to main and push.
+                      priority: str = "", notes_find: str = "",
+                      notes_replace: str = "") -> str:
+    """Change one punch-list item (note / status / priority / notes edit),
+    commit to main and push.
 
     The only write path into homelab-notes. The deploy key has write access to
     that one repo, so the ledger is updated in place instead of being staged
-    on a branch.
+    on a branch. `note` appends a dated paragraph. notes_find/notes_replace
+    replace one exact, unique substring of the item's existing notes and are
+    applied before any appended note, so the new paragraph is never touched;
+    notes_replace may be empty to delete the matched text.
     """
     repo = "homelab-notes"
     if _git(repo, "status", "--porcelain"):
@@ -349,6 +378,9 @@ def update_punch_item(item: str, note: str = "", status: str = "",
     if target is None:
         raise ValueError(f"no item {item!r}")
 
+    if notes_replace and not notes_find:
+        raise ValueError("notes_replace needs notes_find")
+
     changes = []
     if status:
         if status not in ("open", "done", "cancelled"):
@@ -361,6 +393,15 @@ def update_punch_item(item: str, note: str = "", status: str = "",
             raise ValueError("priority must be now, next or someday")
         target["priority"] = priority
         changes.append(f"priority {priority}")
+    if notes_find:
+        notes = target.get("notes", "")
+        n = notes.count(notes_find)
+        if n == 0:
+            raise ValueError("notes_find not found in this item's notes")
+        if n > 1:
+            raise ValueError(f"notes_find is ambiguous ({n} matches); include more context")
+        target["notes"] = notes.replace(notes_find, notes_replace, 1)
+        changes.append("notes edit")
     if note:
         stamp = time.strftime("%Y-%m-%d")
         # the caller often prefixes its own date; don't end up with two
@@ -368,7 +409,8 @@ def update_punch_item(item: str, note: str = "", status: str = "",
         target["notes"] = (target.get("notes", "") + f"\n\n{stamp}: {note}").strip()
         changes.append("note")
     if not changes:
-        raise ValueError("nothing to change: pass note, status and/or priority")
+        raise ValueError("nothing to change: pass note, status, priority "
+                         "and/or notes_find/notes_replace")
 
     # belt and braces: a bug here must not lose items
     if [i["id"] for i in data["items"]] != ids:
@@ -382,7 +424,8 @@ def update_punch_item(item: str, note: str = "", status: str = "",
     _git(repo, "push", "origin", "main")
     out = _git(repo, "log", "-1", "--oneline")
     _audit("update_punch_item", {"item": item, "status": status,
-                                 "priority": priority, "note": bool(note)}, out)
+                                 "priority": priority, "note": bool(note),
+                                 "notes_edit": bool(notes_find)}, out)
     return f"committed and pushed: {out}"
 
 
