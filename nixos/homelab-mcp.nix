@@ -101,12 +101,12 @@ in
       ProtectSystem = "strict";
       ProtectHome = "tmpfs";
       InaccessiblePaths = [
-        "/etc/nix/builder_ed25519"
+        "-/etc/nix/builder_ed25519"
         "/run/secrets"
       ];
       ReadWritePaths = [
         store
-        "/nix/var/nix/daemon-socket"
+        "-/nix/var/nix/daemon-socket"
       ];
       NoNewPrivileges = true;
       PrivateTmp = true;
