@@ -47,6 +47,17 @@
       ];
     };
 
+    # homelab-mcp's private store: the 440 GB SSD moved from office on 2026-12-31
+    "/var/lib/homelab-mcp-store" = {
+      device = "/dev/disk/by-uuid/6d20d237-a5db-4cc4-aed4-bd75affac80c";
+      fsType = "ext4";
+      options = [
+        "noatime"
+        "nofail"
+        "x-systemd.device-timeout=10"
+      ];
+    };
+
     "/" = {
       device = "/dev/disk/by-uuid/de2dde35-8114-41e6-bd6e-b848b5bfe7a3";
       fsType = "ext4";

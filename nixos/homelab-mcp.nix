@@ -31,17 +31,6 @@ let
     + "-o StrictHostKeyChecking=accept-new";
 in
 {
-  # The 440 GB SSD, moved from office on 2026-12-31.
-  fileSystems.${store} = {
-    device = "/dev/disk/by-uuid/6d20d237-a5db-4cc4-aed4-bd75affac80c";
-    fsType = "ext4";
-    options = [
-      "noatime"
-      "nofail"
-      "x-systemd.device-timeout=10"
-    ];
-  };
-
   sops.secrets.homelab_mcp_env = {
     sopsFile = ../server-secrets.yaml;
     restartUnits = [ "homelab-mcp.service" ];
