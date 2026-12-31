@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 import uvicorn
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import PlainTextResponse
 
@@ -41,7 +41,7 @@ ATTR_RE = re.compile(r"^\.#[A-Za-z0-9.+/-]{1,120}$")
 HOSTS = {"grunt", "nix-server", "office", "thinkpad", "surface"}
 SECRET_RE = re.compile(r"(^|/)(\.sops\.ya?ml|[^/]*secrets[^/]*\.ya?ml)$")
 
-mcp = FastMCP("homelab")
+mcp = MCPServer("homelab")
 
 
 def _audit(tool, args, result):
