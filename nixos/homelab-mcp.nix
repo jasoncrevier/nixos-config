@@ -2,12 +2,14 @@
 #
 # The agent works in its own staging clones and builds into a private Nix store
 # on the dedicated SSD, so nothing it builds reaches /nix/store and Harmonia's
-# signed cache stays out of reach. It cannot push: stage_change is the only way
-# it writes, and the one credential it holds is a READ-ONLY deploy key.
+# signed cache stays out of reach. nixos-config has no credentials: stage_change
+# only stages onto agent/* branches, and nothing pushes them. The one credential
+# it holds is a deploy key with write access to homelab-notes alone, which
+# update_punch_item uses to commit and push the ledger in place.
 #
 # In server-secrets.yaml:
 #   homelab_mcp_env = "HOMELAB_MCP_TOKEN=<32+ random characters>"  (same in Open WebUI)
-#   homelab_git_key = the private half of the read-only deploy key for homelab-notes
+#   homelab_git_key = the private half of the deploy key for homelab-notes (write access)
 {
   config,
   lib,
