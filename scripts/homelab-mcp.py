@@ -341,6 +341,8 @@ def update_punch_item(item: str, note: str = "", status: str = "",
         changes.append(f"priority {priority}")
     if note:
         stamp = time.strftime("%Y-%m-%d")
+        # the caller often prefixes its own date; don't end up with two
+        note = re.sub(r"^\s*\d{4}-\d{2}-\d{2}[:\s]+", "", note)
         target["notes"] = (target.get("notes", "") + f"\n\n{stamp}: {note}").strip()
         changes.append("note")
     if not changes:
