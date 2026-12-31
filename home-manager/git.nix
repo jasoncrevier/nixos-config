@@ -8,6 +8,12 @@
         name = "Jason Crevier";
         email = "jason@jasoncrevier.com";
       };
+      safe = {
+        directory = [
+          "/var/lib/homelab-mcp/work/homelab-notes"
+          "/var/lib/homelab-mcp/work/nixos-config"
+        ];
+      };
     };
     signing = {
       format = null;

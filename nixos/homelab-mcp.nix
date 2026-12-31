@@ -58,6 +58,8 @@ in
     isSystemUser = true;
     group = "homelab-mcp";
   };
+  # Jason fetches agent/* branches back out of these clones to review them.
+  users.users.jason.extraGroups = [ "homelab-mcp" ];
   users.groups.homelab-mcp = { };
 
   systemd.tmpfiles.rules = [
