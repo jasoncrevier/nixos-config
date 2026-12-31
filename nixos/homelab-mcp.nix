@@ -100,10 +100,7 @@ in
 
       ProtectSystem = "strict";
       ProtectHome = "tmpfs";
-      InaccessiblePaths = [
-        "-/etc/nix/builder_ed25519"
-        "/run/secrets"
-      ];
+      InaccessiblePaths = [ "-/etc/nix/builder_ed25519" ];
       ReadWritePaths = [
         store
         "-/nix/var/nix/daemon-socket"
