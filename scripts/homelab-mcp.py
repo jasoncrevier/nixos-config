@@ -201,15 +201,37 @@ def stage_change(repo: str, slug: str, message: str) -> str:
     return f"{branch} staged:\n{out}"
 
 
+def _prune_merged(repo: str) -> list:
+    """Delete agent/* branches whose work is already in origin/main.
+
+    git cherry prints '+' for commits whose patch-id is not upstream and '-'
+    for those that are, so this catches a fast-forward merge and a cherry-pick
+    alike (where the hash differs but the change is in).
+    """
+    dropped = []
+    for name in _git(repo, "branch", "--list", "agent/*",
+                     "--format=%(refname:short)").split():
+        if not name:
+            continue
+        cherry = _git(repo, "cherry", "origin/main", name)
+        if not any(line.startswith("+") for line in cherry.splitlines()):
+            _git(repo, "branch", "-D", name)
+            dropped.append(name)
+    return dropped
+
+
 @mcp.tool()
 def sync_clone(repo: str) -> str:
-    """Fetch origin and reset the clone's main to it (clone only)."""
+    """Fetch origin, reset the clone's main to it, drop merged agent/* branches."""
     if _git(repo, "status", "--porcelain"):
         raise ValueError("working tree is dirty; stage the change first")
     _git(repo, "fetch", "--prune", "origin")
     _git(repo, "reset", "--hard", "origin/main")
+    dropped = _prune_merged(repo)
     out = _git(repo, "log", "-1", "--oneline")
-    _audit("sync_clone", {"repo": repo}, out)
+    if dropped:
+        out += "\ndropped merged branches: " + ", ".join(dropped)
+    _audit("sync_clone", {"repo": repo}, out[:200])
     return out
 
 
