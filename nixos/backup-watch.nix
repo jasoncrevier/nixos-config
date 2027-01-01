@@ -40,9 +40,7 @@ let
       # shellcheck source=/dev/null
       . ${secrets.backup_watch_b2_env.path}
       set +a
-      ${builtins.concatStringsSep "\n" (
-        map (n: "export ${n}=${env.${n}}") (builtins.attrNames env)
-      )}
+      ${builtins.concatStringsSep "\n" (map (n: "export ${n}=${env.${n}}") (builtins.attrNames env))}
       exec ${backup-watch}/bin/backup-watch "$@"
     '';
   };

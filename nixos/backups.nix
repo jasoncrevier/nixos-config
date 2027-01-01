@@ -159,14 +159,19 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    sops.secrets = lib.genAttrs (
-      [
-        "restic_repository"
-        "restic_password"
-        "restic_b2_env"
-      ]
-      ++ lib.optional cfg.heartbeat "restic_heartbeat_url"
-    ) (_: { inherit (cfg) sopsFile; });
+    sops.secrets =
+      lib.genAttrs
+        (
+          [
+            "restic_repository"
+            "restic_password"
+            "restic_b2_env"
+          ]
+          ++ lib.optional cfg.heartbeat "restic_heartbeat_url"
+        )
+        (_: {
+          inherit (cfg) sopsFile;
+        });
 
     services.restic.backups.b2 = {
       initialize = true;

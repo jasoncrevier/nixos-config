@@ -27,7 +27,8 @@
         "heynote.desktop"
       ];
       # Empty layout = app grid sorts alphabetically
-      app-picker-layout = with lib.gvariant;
+      app-picker-layout =
+        with lib.gvariant;
         mkEmptyArray (type.arrayOf (type.dictionaryEntryOf type.string type.variant));
     };
     "org/gnome/desktop/app-folders" = {
