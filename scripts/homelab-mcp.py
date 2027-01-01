@@ -43,6 +43,28 @@ ATTR_RE = re.compile(r"^\.#[A-Za-z0-9.+/-]{1,120}$")
 HOSTS = {"grunt", "nix-server", "office", "thinkpad", "surface"}
 SECRET_RE = re.compile(r"(^|/)(\.sops\.ya?ml|[^/]*secrets[^/]*\.ya?ml)$")
 
+# The as-built sits next to the ledger: hosts, services, routes and domains,
+# one record per line. Its tie to the punch list is a join on the host key,
+# so open work is never stored in it.
+AS_BUILT = "as-built.json"
+AS_BUILT_COLLECTIONS = {
+    "host": "hosts",
+    "service": "services",
+    "route": "routes",
+    "domain": "domains",
+}
+AS_BUILT_NAME = {"host": "name", "service": "name", "route": "hostname", "domain": "name"}
+AS_BUILT_FIELDS = {
+    "host": ("name", "hostname", "zone", "group", "kind", "parent", "ip", "tsip",
+             "os", "support", "provider", "tailnet", "role", "backup", "backupHow",
+             "vault", "notes", "questions"),
+    "service": ("name", "host", "category", "data", "reach", "url", "status",
+                "owner", "notes", "questions"),
+    "route": ("hostname", "domain", "via", "host", "service", "status", "notes"),
+    "domain": ("name", "purpose", "dns", "order"),
+}
+RECORD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@ -]{0,80}$")
+
 mcp = MCPServer("homelab")
 
 # Tools that only read. A host may run a tool marked readOnlyHint without asking
@@ -539,6 +561,246 @@ def delete_punch_item(item: str) -> str:
     _audit("delete_punch_item", {"item": item},
            f"{item}: {target['title'][:80]} | {out}")
     return f"deleted {item} ({target['title']})\ncommitted and pushed: {out}"
+
+
+# ---------------------------------------------------------------- as-built
+
+
+def _as_built_for_write():
+    """Refresh the homelab-notes clone and load as-built.json for a change."""
+    repo = "homelab-notes"
+    if _git(repo, "status", "--porcelain"):
+        raise ValueError("clone is dirty; call sync_clone first")
+    _git(repo, "fetch", "--prune", "origin")
+    _git(repo, "reset", "--hard", "origin/main")
+    p = _path(repo, AS_BUILT)
+    data = json.loads(p.read_text()) if p.exists() else None
+    return repo, p, data
+
+
+def _dump_as_built(data):
+    """One record per line, fields in a fixed order, so git diffs and grep
+    stay readable: id, the page's own field order, then anything else."""
+    colls = list(AS_BUILT_COLLECTIONS.items())
+    out = ["{",
+           f'  "updated": {json.dumps(data.get("updated", ""))},',
+           f'  "rev": {int(data.get("rev") or 0)},']
+    for ci, (entity, coll) in enumerate(colls):
+        order = ["id", *AS_BUILT_FIELDS[entity]]
+        rows = data.get(coll, [])
+        out.append(f'  "{coll}": [')
+        for ri, rec in enumerate(rows):
+            keys = [k for k in order if k in rec]
+            keys += sorted(k for k in rec if k not in order)
+            line = json.dumps({k: rec[k] for k in keys},
+                              separators=(",", ":"), ensure_ascii=False)
+            out.append("    " + line + ("," if ri < len(rows) - 1 else ""))
+        out.append("  ]" + ("," if ci < len(colls) - 1 else ""))
+    out.append("}")
+    return "\n".join(out) + "\n"
+
+
+def _commit_as_built(repo, p, data, message):
+    data["rev"] = int(data.get("rev") or 0) + 1
+    data["updated"] = time.strftime("%Y-%m-%d")
+    p.write_text(_dump_as_built(data))
+    _git(repo, "add", AS_BUILT)
+    _git(repo, "-c", "user.name=homelab-mcp",
+         "-c", "user.email=homelab-mcp@nix-server",
+         "commit", "-m", message)
+    _git(repo, "push", "origin", "main")
+    return _git(repo, "log", "-1", "--oneline")
+
+
+def _as_built_refs(data, entity, rid):
+    """What still points at a record, so a remove can't orphan anything."""
+    refs = []
+    if entity == "host":
+        refs += [f"service {s['id']}" for s in data.get("services", [])
+                 if s.get("host") == rid]
+        refs += [f"route {r['id']}" for r in data.get("routes", [])
+                 if r.get("host") == rid]
+        refs += [f"guest {h['id']}" for h in data.get("hosts", [])
+                 if h.get("parent") == rid]
+    if entity == "service":
+        refs += [f"route {r['id']}" for r in data.get("routes", [])
+                 if r.get("service") == rid]
+    if entity == "domain":
+        refs += [f"route {r['id']}" for r in data.get("routes", [])
+                 if r.get("domain") == rid]
+    return refs
+
+
+def _as_built_value(field, value):
+    """Strings and numbers stay as they are; null deletes a field. The page's
+    two list fields take either a list or the text form it shows in its own
+    editor (questions one per line, via hops separated by >)."""
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    if isinstance(value, list):
+        if not all(isinstance(x, str) for x in value):
+            raise ValueError(f"{field}: a list may only hold strings")
+        return [x.strip() for x in value if x.strip()]
+    if isinstance(value, str):
+        if field == "questions":
+            return [x.strip() for x in value.splitlines() if x.strip()]
+        if field == "via":
+            return [x.strip() for x in value.split(">") if x.strip()]
+        return value
+    raise ValueError(f"{field}: expected a string, a number, a list of strings or null")
+
+
+@mcp.tool()
+def update_as_built(entity: str, action: str, records: list[dict],
+                    message: str = "") -> str:
+    """Change as-built records in homelab-notes/as-built.json, commit to main
+    and push.
+
+    entity: host, service, route or domain. action: add (a new record), set
+    (merge fields into an existing one) or remove (delete it; id only).
+    records: objects of "id" plus the fields to write; "" clears a field and
+    null deletes it. Fields the page knows — host: name, hostname, zone,
+    group, kind, parent, ip, tsip, os, support, provider, tailnet, role,
+    backup, backupHow, vault, notes, questions; service: name, host,
+    category, data, reach, url, status, owner, notes, questions; route:
+    hostname, domain, via, host, service, status, notes; domain: name,
+    purpose, dns, order. A host's open work is not stored here: the page
+    joins punch-list.json on the host key.
+    """
+    if entity not in AS_BUILT_COLLECTIONS:
+        raise ValueError(f"entity must be one of {sorted(AS_BUILT_COLLECTIONS)}")
+    if action not in ("add", "set", "remove"):
+        raise ValueError("action must be add, set or remove")
+    if not records:
+        raise ValueError("records must not be empty")
+    if len(records) > 200:
+        raise ValueError("at most 200 records per call")
+
+    coll = AS_BUILT_COLLECTIONS[entity]
+    allowed = AS_BUILT_FIELDS[entity]
+    name_key = AS_BUILT_NAME[entity]
+
+    repo, p, data = _as_built_for_write()
+    if data is None:
+        if action != "add":
+            raise ValueError(f"homelab-notes has no {AS_BUILT} yet; seed it first")
+        data = {c: [] for c in AS_BUILT_COLLECTIONS.values()}
+    rows = data.setdefault(coll, [])
+    by_id = {r["id"]: r for r in rows}
+
+    changed = []
+    for rec in records:
+        if not isinstance(rec, dict):
+            raise ValueError("each record must be an object")
+        rid = rec.get("id")
+        if not isinstance(rid, str) or not RECORD_ID_RE.match(rid):
+            raise ValueError(
+                f"bad record id {rid!r}: letters, digits, . _ - : @ and spaces only")
+        fields = {}
+        for k, v in rec.items():
+            if k == "id":
+                continue
+            if k not in allowed:
+                raise ValueError(f"unknown {entity} field {k!r}; allowed: "
+                                 + ", ".join(allowed))
+            fields[k] = _as_built_value(k, v)
+
+        if action == "remove":
+            if fields:
+                raise ValueError("remove takes the id only")
+            target = by_id.get(rid)
+            if target is None:
+                raise ValueError(f"no {entity} {rid!r}")
+            refs = _as_built_refs(data, entity, rid)
+            if refs:
+                raise ValueError(f"{entity} {rid!r} is still referenced by "
+                                 f"{', '.join(refs[:8])}; move or remove those first")
+            rows.remove(target)
+            del by_id[rid]
+        elif action == "add":
+            if rid in by_id:
+                raise ValueError(f"{entity} {rid!r} already exists; use action=set")
+            if not fields.get(name_key):
+                raise ValueError(f"a new {entity} needs {name_key!r}")
+            new = {"id": rid, **fields}
+            rows.append(new)
+            by_id[rid] = new
+        else:
+            target = by_id.get(rid)
+            if target is None:
+                raise ValueError(f"no {entity} {rid!r}; use action=add")
+            if not fields:
+                raise ValueError(f"record {rid!r} has no fields to set")
+            if name_key in fields and not fields[name_key]:
+                raise ValueError(f"{name_key!r} must not be empty")
+            for k, v in fields.items():
+                if v is None:
+                    target.pop(k, None)
+                else:
+                    target[k] = v
+        changed.append(rid)
+
+    label = ", ".join(changed[:6])
+    if len(changed) > 6:
+        label += f" +{len(changed) - 6} more"
+    subject = f"as-built: {action} {entity} — {label}"
+    if message.strip():
+        subject += f" ({message.strip()[:80]})"
+    out = _commit_as_built(repo, p, data, subject)
+    _audit("update_as_built", {"entity": entity, "action": action,
+                               "ids": ",".join(changed)}, out)
+    return f"{action} {entity}: {label}\ncommitted and pushed: {out}"
+
+
+@mcp.tool()
+def seed_as_built(
+        snapshot: str = "archive/2026-12-30/homelab-as-built-2026-12-30.html") -> str:
+    """Create as-built.json from a saved as-built page, commit to main and push.
+
+    The saved page carries its records as one `const DATA = {...}` object:
+    hosts, services, routes and domains, each {id, data{...}}. This lifts that
+    export into homelab-notes/as-built.json, one record per line, and drops
+    the host `tasks` — they were baked punch-list links, and the page now
+    joins punch-list.json on the host key instead. Refuses if as-built.json
+    already exists.
+    """
+    repo = "homelab-notes"
+    if _git(repo, "status", "--porcelain"):
+        raise ValueError("clone is dirty; call sync_clone first")
+    _git(repo, "fetch", "--prune", "origin")
+    _git(repo, "reset", "--hard", "origin/main")
+    p = _path(repo, AS_BUILT)
+    if p.exists():
+        raise ValueError(f"{AS_BUILT} already exists; use update_as_built")
+
+    html = _path(repo, snapshot).read_text(errors="replace")
+    at = html.find("const DATA = ")
+    if at < 0:
+        raise ValueError("no `const DATA = ` object in that page")
+    try:
+        exported, _ = json.JSONDecoder().raw_decode(html, at + len("const DATA = "))
+    except json.JSONDecodeError as e:
+        raise ValueError(f"could not parse the DATA object: {e}")
+
+    data = {c: [] for c in AS_BUILT_COLLECTIONS.values()}
+    dropped = 0
+    for entity, coll in AS_BUILT_COLLECTIONS.items():
+        for r in exported.get(coll, []):
+            rec = {"id": r["id"]}
+            for k, v in (r.get("data") or {}).items():
+                if k == "tasks":
+                    dropped += 1 if v else 0
+                    continue
+                rec[k] = v
+            data[coll].append(rec)
+    if not data["hosts"]:
+        raise ValueError("no hosts in that page; refusing")
+
+    counts = ", ".join(f"{len(data[c])} {c}" for c in AS_BUILT_COLLECTIONS.values())
+    out = _commit_as_built(repo, p, data, f"as-built: seed from {snapshot} ({counts})")
+    _audit("seed_as_built", {"snapshot": snapshot}, out)
+    return (f"wrote {AS_BUILT}: {counts} (dropped {dropped} baked task lists)\n"
+            f"committed and pushed: {out}")
 
 
 # ---------------------------------------------------------------- commands
