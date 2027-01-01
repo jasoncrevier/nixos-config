@@ -64,6 +64,9 @@ in
     wantedBy = [ "multi-user.target" ];
     after = [ "network.target" ];
     unitConfig.ConditionPathIsMountPoint = store;
+    # The store lives on the dedicated SSD. Without this the unit isn't ordered
+    # after the mount, so at boot it could start before the SSD is there.
+    unitConfig.RequiresMountsFor = [ store ];
 
     path = [
       pkgs.git
@@ -92,6 +95,10 @@ in
     };
 
     serviceConfig = {
+      # Covers a new or reformatted SSD, which has no store directory yet. `+`
+      # runs this unsandboxed so it can chown the directory. Not recursive: the
+      # store holds tens of GB.
+      ExecStartPre = "+${pkgs.coreutils}/bin/install -d -o homelab-mcp -g homelab-mcp -m 0700 ${store}";
       ExecStart = "${server.python}/bin/python ${server}/homelab-mcp.py";
       User = "homelab-mcp";
       Group = "homelab-mcp";
@@ -122,6 +129,18 @@ in
         "AF_INET6"
         "AF_UNIX"
       ];
+
+      # Modest gain, since the service is already unprivileged, but these leave
+      # Nix's sandbox alone.
+      ProtectKernelModules = true;
+      ProtectControlGroups = true;
+      RestrictRealtime = true;
+      CapabilityBoundingSet = "";
+      # Left out because they can break Nix's sandbox or some builds:
+      # ProtectKernelTunables (see above), ProtectKernelLogs, ProtectClock (it
+      # restricts device access, which can block /dev/kvm), ProtectProc,
+      # ProtectHostname and LockPersonality (Nix's sandbox sets a hostname and a
+      # personality), RestrictNamespaces and RestrictSUIDSGID.
     };
   };
 }
