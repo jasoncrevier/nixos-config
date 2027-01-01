@@ -1,11 +1,14 @@
 # Scoped machine access for Open WebUI's Homelab Loop model.
 #
 # The agent works in its own staging clones and builds into a private Nix store
-# on the dedicated SSD, so nothing it builds reaches /nix/store and Harmonia's
-# signed cache stays out of reach. nixos-config has no credentials: stage_change
-# only stages onto agent/* branches, and nothing pushes them. The one credential
-# it holds is a deploy key with write access to homelab-notes alone, which
-# update_punch_item uses to commit and push the ledger in place.
+# on the dedicated SSD, so what it builds never reaches /nix/store and Harmonia's
+# signed cache stays out of reach. Evaluation and dry runs do use the system's
+# Nix daemon as an untrusted user, and can write .drv files to /nix/store.
+# nixos-config has no credentials: stage_change only stages onto agent/* branches,
+# and nothing pushes them. The one credential it holds is a deploy key with write
+# access to homelab-notes alone, which all the homelab-notes tools use
+# (update_punch_item, add_punch_item, delete_punch_item, update_as_built,
+# seed_as_built) to commit and push in place.
 #
 # In server-secrets.yaml:
 #   homelab_mcp_env = "HOMELAB_MCP_TOKEN=<32+ random characters>"  (same in Open WebUI)
@@ -18,10 +21,7 @@
 }:
 
 let
-  python = pkgs.python3.withPackages (p: [
-    p.mcp
-    p.uvicorn
-  ]);
+  server = pkgs.callPackage ../pkgs/homelab-mcp.nix { };
   store = "/var/lib/homelab-mcp-store";
   work = "/var/lib/homelab-mcp/work";
   key = "/run/homelab-mcp/id_ed25519";
@@ -70,6 +70,11 @@ in
       pkgs.openssh
       pkgs.nix
       pkgs.coreutils
+      # nix_fmt runs treefmt from here, not the formatter named in the clone's
+      # flake.nix: that file is writable, so a formatter taken from it would be
+      # arbitrary code. This is the same formatter the flake names, fixed at
+      # deploy time.
+      pkgs.nixfmt-tree
     ];
 
     environment = {
@@ -87,7 +92,7 @@ in
     };
 
     serviceConfig = {
-      ExecStart = "${python}/bin/python ${../scripts/homelab-mcp.py}";
+      ExecStart = "${server.python}/bin/python ${server}/homelab-mcp.py";
       User = "homelab-mcp";
       Group = "homelab-mcp";
       EnvironmentFile = config.sops.secrets.homelab_mcp_env.path;

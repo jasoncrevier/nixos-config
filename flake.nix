@@ -125,6 +125,7 @@
         amplitude = pkgs.callPackage ./pkgs/amplitude/default.nix { };
         bitwig-studio6 = pkgs.callPackage ./pkgs/bitwig-studio6.nix { };
         graillon-free = pkgs.callPackage ./pkgs/graillon-free.nix { };
+        homelab-mcp = pkgs.callPackage ./pkgs/homelab-mcp.nix { };
         koala-sampler = pkgs.callPackage ./pkgs/koala-sampler.nix { };
       };
 

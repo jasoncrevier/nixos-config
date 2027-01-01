@@ -5,18 +5,27 @@ Runs on nix-server, published on 127.0.0.1 only. It works inside its own
 staging clones (HOMELAB_MCP_ROOT) and builds into a private Nix store on the
 dedicated SSD (HOMELAB_MCP_STORE). The deploy key can push to homelab-notes
 and nothing else — nixos-config has no credentials, so the flake is only ever
-staged on agent/* branches. Nothing it builds reaches /nix/store, which is
-what keeps Harmonia's signed cache out of reach.
+staged on agent/* branches. Every homelab-notes tool uses that key: it is not
+only update_punch_item, but also add_punch_item, delete_punch_item,
+update_as_built and seed_as_built.
+
+Builds go to the private store, so what they produce never reaches /nix/store
+and Harmonia's signed cache stays out of reach. Evaluation (eval_check) and
+dry runs (dry_run, system_dry) still go through the system's Nix daemon as an
+untrusted user: they can write .drv files to /nix/store, but cannot import
+unsigned paths or choose what another derivation's output contains.
 
 Every request needs "Authorization: Bearer" plus the HOMELAB_MCP_TOKEN value.
 """
 
+import functools
 import hmac
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -39,6 +48,9 @@ TOKEN = TOKEN.encode()
 
 MAX_OUT = 20_000
 BRANCH_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
+# A ref or range. It can't start with "-", so git never reads it as an option
+# (--output=FILE would write a file).
+REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/~^@{}-]{0,200}")
 ATTR_RE = re.compile(r"^\.#[A-Za-z0-9.+/-]{1,120}$")
 HOSTS = {"grunt", "nix-server", "office", "thinkpad", "surface"}
 SECRET_RE = re.compile(r"(^|/)(\.sops\.ya?ml|[^/]*secrets[^/]*\.ya?ml)$")
@@ -94,8 +106,25 @@ def _audit(tool, args, result):
                 )
                 + "\n"
             )
-    except OSError:
-        pass
+    except OSError as e:
+        print(f"homelab-mcp: audit log write failed: {e}", file=sys.stderr)
+
+
+# Tool calls can overlap, and each of these resets, edits or commits a clone.
+_LOCK = threading.RLock()
+
+
+def _writes(fn):
+    """Run a writing tool alone, and audit it when it fails or refuses."""
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with _LOCK:
+            try:
+                return fn(*args, **kwargs)
+            except Exception as e:
+                _audit(fn.__name__, kwargs, f"{type(e).__name__}: {e}")
+                raise
+    return run
 
 
 def _repo(name):
@@ -169,7 +198,8 @@ def grep(repo: str, pattern: str, path: str = ".") -> str:
     """Regex search across a staging clone (skips .git)."""
     rx = re.compile(pattern)
     hits = []
-    for f in _path(repo, path).rglob("*"):
+    p = _path(repo, path)
+    for f in [p] if p.is_file() else p.rglob("*"):
         if not f.is_file() or ".git" in f.parts or f.stat().st_size > 2_000_000:
             continue
         try:
@@ -189,8 +219,13 @@ def grep(repo: str, pattern: str, path: str = ".") -> str:
 
 
 @mcp.tool()
+@_writes
 def patch_file(repo: str, path: str, find: str, replace: str) -> str:
     """Replace one exact, unique occurrence of `find` in a file."""
+    if repo == "homelab-notes":
+        raise ValueError(
+            "homelab-notes is written in place: use update_punch_item, "
+            "add_punch_item, delete_punch_item or update_as_built")
     p = _path(repo, path, write=True)
     text = p.read_text()
     n = text.count(find)
@@ -200,11 +235,13 @@ def patch_file(repo: str, path: str, find: str, replace: str) -> str:
         raise ValueError(f"search text is ambiguous ({n} matches); include more context")
     p.write_text(text.replace(find, replace, 1))
     out = f"patched {path} ({len(find)} -> {len(replace)} chars)"
-    _audit("patch_file", {"repo": repo, "path": path}, out)
+    _audit("patch_file", {"repo": repo, "path": path, "find": find,
+                          "replace": replace}, out)
     return out
 
 
 @mcp.tool()
+@_writes
 def stage_change(repo: str, slug: str, message: str) -> str:
     """Commit the working-tree changes onto a new agent/ branch named by slug."""
     if repo == "homelab-notes":
@@ -224,8 +261,8 @@ def stage_change(repo: str, slug: str, message: str) -> str:
              "-c", "user.email=homelab-mcp@nix-server",
              "commit", "-m", message)
     except Exception:
-        # leave the clone exactly as we found it
-        _git(repo, "reset", "--hard")
+        # unstage, carry the edits back to main, and drop the new branch
+        _git(repo, "reset")
         _git(repo, "checkout", base)
         _git(repo, "branch", "-D", branch)
         raise
@@ -255,17 +292,27 @@ def _prune_merged(repo: str) -> list:
 
 
 @mcp.tool()
+@_writes
 def sync_clone(repo: str) -> str:
-    """Fetch origin, reset the clone's main to it, drop merged agent/* branches."""
-    if _git(repo, "status", "--porcelain"):
+    """Fetch origin, reset the clone's main to it, drop merged agent/* branches.
+
+    Uncommitted changes are discarded in homelab-notes only, where a write
+    interrupted halfway must never block the next one; nixos-config keeps its
+    edits and refuses instead.
+    """
+    discarded = _git(repo, "status", "--porcelain")
+    if discarded and repo != "homelab-notes":
         raise ValueError("working tree is dirty; stage the change first")
     _git(repo, "fetch", "--prune", "origin")
     _git(repo, "reset", "--hard", "origin/main")
+    _git(repo, "clean", "-fd")
     dropped = _prune_merged(repo)
     out = _git(repo, "log", "-1", "--oneline")
     if dropped:
         out += "\ndropped merged branches: " + ", ".join(dropped)
-    _audit("sync_clone", {"repo": repo}, out[:200])
+    if discarded:
+        out += "\ndiscarded uncommitted changes in homelab-notes:\n" + discarded[:2000]
+    _audit("sync_clone", {"repo": repo}, out[:500])
     return out
 
 
@@ -291,7 +338,9 @@ def git_log(repo: str, n: int = 15) -> str:
 @mcp.tool(annotations=READ_ONLY)
 def git_diff(repo: str, ref: str = "HEAD") -> str:
     """Diff of the working tree, or of a branch, against a ref."""
-    out = _git(repo, "diff", ref)
+    if not REF_RE.fullmatch(ref):
+        raise ValueError(f"bad ref {ref!r}")
+    out = _git(repo, "diff", ref, "--")
     _audit("git_diff", {"repo": repo, "ref": ref}, out[:200])
     return out or "(no differences)"
 
@@ -299,13 +348,14 @@ def git_diff(repo: str, ref: str = "HEAD") -> str:
 @mcp.tool(annotations=READ_ONLY)
 def list_staged_branches(repo: str) -> str:
     """Agent branches awaiting review, oldest first."""
-    out = _git(repo, "branch", "--list", "agent/*", "--sort=-committerdate",
+    out = _git(repo, "branch", "--list", "agent/*", "--sort=committerdate",
                "--format=%(refname:short)  %(committerdate:short)  %(subject)")
     _audit("list_staged_branches", {"repo": repo}, out[:200])
     return out or "(nothing staged)"
 
 
 @mcp.tool()
+@_writes
 def drop_branch(repo: str, slug: str) -> str:
     """Delete an agent/<slug> branch from a staging clone.
 
@@ -330,6 +380,38 @@ def drop_branch(repo: str, slug: str) -> str:
 
 
 # ---------------------------------------------------------------- ledger
+
+
+def _landed(repo):
+    """Did origin take our commit, although the push reported an error?"""
+    try:
+        _git(repo, "fetch", "--prune", "origin")
+        # exits 1, so _git raises, when our commit isn't on origin/main
+        _git(repo, "merge-base", "--is-ancestor", "HEAD", "origin/main")
+        return True
+    except Exception:
+        return False
+
+
+def _publish(repo, p, text, message):
+    """Write, commit and push one file, or leave the clone as origin has it."""
+    committed = False
+    try:
+        p.write_text(text)
+        _git(repo, "add", p.name)
+        _git(repo, "-c", "user.name=homelab-mcp",
+             "-c", "user.email=homelab-mcp@nix-server",
+             "commit", "-m", message)
+        committed = True
+        _git(repo, "push", "origin", "main")
+    except Exception as e:
+        if not (committed and _landed(repo)):
+            _git(repo, "reset", "--hard", "origin/main")
+            raise ValueError(
+                "not confirmed as saved: the local change was rolled back. Call "
+                "sync_clone and read the record before retrying. "
+                f"Cause: {e}") from e
+    return _git(repo, "log", "-1", "--oneline")
 
 
 def _ledger():
@@ -368,6 +450,7 @@ def _recount(data):
         "total": len(items),
         "open": sum(1 for i in items if i["status"] == "open"),
         "done": sum(1 for i in items if i["status"] == "done"),
+        "cancelled": sum(1 for i in items if i["status"] == "cancelled"),
     }
 
 
@@ -383,46 +466,51 @@ def _ledger_for_write():
     _git(repo, "fetch", "--prune", "origin")
     _git(repo, "reset", "--hard", "origin/main")
     p, data = _ledger()
+    nums = [
+        int(i["id"][3:]) for i in data["items"]
+        if i["id"].startswith("pl-") and i["id"][3:].isdigit()
+    ]
+    # set on every write, deletes included, so a freed id is never handed out
+    data["next_id"] = max(data.get("next_id") or 0, max(nums, default=0) + 1)
     return repo, p, data
 
 
 def _commit_ledger(repo, p, data, message):
     _recount(data)
-    p.write_text(_dump_ledger(data))
-    _git(repo, "add", "punch-list.json")
-    _git(repo, "-c", "user.name=homelab-mcp",
-         "-c", "user.email=homelab-mcp@nix-server",
-         "commit", "-m", message)
-    _git(repo, "push", "origin", "main")
-    return _git(repo, "log", "-1", "--oneline")
+    return _publish(repo, p, _dump_ledger(data), message)
 
 
 @mcp.tool(annotations=READ_ONLY)
 def read_punch_list(status: str = "open", host: str = "", priority: str = "",
                     item: str = "") -> str:
     """Read the punch-list ledger. Pass item="pl-112" for one item in full."""
-    _, data = _ledger()
-    items = data["items"]
-    if item:
-        one = [i for i in items if i["id"] == item]
-        if not one:
-            raise ValueError(f"no item {item!r}")
-        return json.dumps(one[0], indent=2)
-    rows = items
-    if status and status != "all":
-        rows = [i for i in rows if i["status"] == status]
-    if priority:
-        rows = [i for i in rows if i["priority"] == priority]
-    if host:
-        rows = [i for i in rows if host in i.get("hosts", [])]
-    out = "\n".join(
-        f"{i['id']}  [{i['priority'] or '-':7}]  {i['title']}" for i in rows
-    ) or "(none)"
+    with _LOCK:
+        _, data = _ledger()
+        items = data["items"]
+        if item:
+            one = [i for i in items if i["id"] == item]
+            if not one:
+                raise ValueError(f"no item {item!r}")
+            out = json.dumps(one[0], indent=2)
+            _audit("read_punch_list", {"status": status, "host": host,
+                                       "item": item}, out[:200])
+            return out
+        rows = items
+        if status and status != "all":
+            rows = [i for i in rows if i["status"] == status]
+        if priority:
+            rows = [i for i in rows if i["priority"] == priority]
+        if host:
+            rows = [i for i in rows if host in i.get("hosts", [])]
+        out = "\n".join(
+            f"{i['id']}  [{i['priority'] or '-':7}]  {i['title']}" for i in rows
+        ) or "(none)"
     _audit("read_punch_list", {"status": status, "host": host, "item": item}, out[:200])
     return out
 
 
 @mcp.tool()
+@_writes
 def update_punch_item(item: str, note: str = "", status: str = "",
                       priority: str = "", notes_find: str = "",
                       notes_replace: str = "", title: str = "",
@@ -497,20 +585,23 @@ def update_punch_item(item: str, note: str = "", status: str = "",
     out = _commit_ledger(repo, p, data,
                          f"punch list: {item} — " + ", ".join(changes))
     _audit("update_punch_item", {"item": item, "status": status,
-                                 "priority": priority, "note": bool(note),
-                                 "notes_edit": bool(notes_find),
-                                 "title": bool(title), "hosts": bool(hosts),
-                                 "area": bool(area)}, out)
+                                 "priority": priority, "note": note,
+                                 "notes_find": notes_find,
+                                 "notes_replace": notes_replace,
+                                 "title": title, "hosts": hosts,
+                                 "area": area}, out)
     return f"committed and pushed: {out}"
 
 
 @mcp.tool()
+@_writes
 def add_punch_item(title: str, hosts: str = "", area: str = "",
                    priority: str = "", notes: str = "") -> str:
     """Add a new open punch-list item (dated today), commit to main and push.
 
-    Takes the next free id (pl-NNN). `hosts` is comma-separated. priority is
-    now, next, someday or empty for none; area is free text.
+    Takes the next unused id (pl-NNN), which is never reused. `hosts` is
+    comma-separated. priority is now, next, someday or empty for none; area is
+    free text.
     """
     title = title.strip()
     if not title:
@@ -519,11 +610,8 @@ def add_punch_item(title: str, hosts: str = "", area: str = "",
         raise ValueError("priority must be now, next or someday")
 
     repo, p, data = _ledger_for_write()
-    nums = [
-        int(i["id"][3:]) for i in data["items"]
-        if i["id"].startswith("pl-") and i["id"][3:].isdigit()
-    ]
-    new_id = f"pl-{max(nums, default=0) + 1:03d}"
+    new_id = f"pl-{data['next_id']:03d}"
+    data["next_id"] += 1
     data["items"].append({
         "id": new_id,
         "title": title,
@@ -543,16 +631,22 @@ def add_punch_item(title: str, hosts: str = "", area: str = "",
 
 
 @mcp.tool()
-def delete_punch_item(item: str) -> str:
+@_writes
+def delete_punch_item(item: str, expected_title: str) -> str:
     """Delete one punch-list item, commit to main and push.
 
-    The removed line stays in homelab-notes' history (the previous commit), so
-    a deletion can be undone with git; the audit log keeps the title.
+    `expected_title` must equal the item's current title (ignoring surrounding
+    whitespace), so a delete can't land on the wrong item. The removed line
+    stays in homelab-notes' history (the previous commit), so a deletion can be
+    undone with git; the audit log keeps the title.
     """
     repo, p, data = _ledger_for_write()
     target = next((i for i in data["items"] if i["id"] == item), None)
     if target is None:
         raise ValueError(f"no item {item!r}")
+    if expected_title.strip() != target["title"].strip():
+        raise ValueError(
+            f"title mismatch: {item} is {target['title']!r}, not {expected_title!r}")
     data["items"].remove(target)
     if any(i["id"] == item for i in data["items"]):
         raise ValueError("delete went wrong; refusing")
@@ -603,13 +697,7 @@ def _dump_as_built(data):
 def _commit_as_built(repo, p, data, message):
     data["rev"] = int(data.get("rev") or 0) + 1
     data["updated"] = time.strftime("%Y-%m-%d")
-    p.write_text(_dump_as_built(data))
-    _git(repo, "add", AS_BUILT)
-    _git(repo, "-c", "user.name=homelab-mcp",
-         "-c", "user.email=homelab-mcp@nix-server",
-         "commit", "-m", message)
-    _git(repo, "push", "origin", "main")
-    return _git(repo, "log", "-1", "--oneline")
+    return _publish(repo, p, _dump_as_built(data), message)
 
 
 def _as_built_refs(data, entity, rid):
@@ -651,6 +739,7 @@ def _as_built_value(field, value):
 
 
 @mcp.tool()
+@_writes
 def update_as_built(entity: str, action: str, records: list[dict],
                     message: str = "") -> str:
     """Change as-built records in homelab-notes/as-built.json, commit to main
@@ -753,6 +842,7 @@ def update_as_built(entity: str, action: str, records: list[dict],
 
 
 @mcp.tool()
+@_writes
 def seed_as_built(
         snapshot: str = "archive/2026-12-30/homelab-as-built-2026-12-30.html") -> str:
     """Create as-built.json from a saved as-built page, commit to main and push.
@@ -824,18 +914,22 @@ def run_check(cmd: str, arg: str = "") -> str:
     system_dry, system_build. arg is a flake attr or a host name."""
     argv = {
         "eval_check": ["nix", "flake", "check", "--no-build"],
-        "nix_fmt": ["nix", "fmt"],
+        "nix_fmt": ["treefmt"],
         "dry_run": lambda: ["nix", "build", "--dry-run", _attr(arg)],
         "build": lambda: ["nix", "build", "--store", str(STORE), "--no-link",
-                          "--option", "sandbox", "relaxed", _attr(arg)],
+                          "--option", "sandbox", "true",
+                          "--option", "sandbox-fallback", "false", _attr(arg)],
         "system_dry": lambda: ["nix", "build", "--dry-run", _sysattr(arg)],
         "system_build": lambda: ["nix", "build", "--store", str(STORE), "--no-link",
-                                 "--option", "sandbox", "relaxed", _sysattr(arg)],
+                                 "--option", "sandbox", "true",
+                                 "--option", "sandbox-fallback", "false",
+                                 _sysattr(arg)],
     }.get(cmd)
     if argv is None:
         raise ValueError(f"not allowlisted: {cmd}")
     if callable(argv):
         argv = argv()
+    _audit("run_check", {"cmd": cmd, "arg": arg, "phase": "start"}, "")
     r = subprocess.run(argv, cwd=str(ROOT / "nixos-config"), capture_output=True,
                        text=True, timeout=3600)
     out = (r.stdout + r.stderr)[-MAX_OUT:]
