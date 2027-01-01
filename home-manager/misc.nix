@@ -33,12 +33,6 @@ in
     vlc
   ];
 
-  # Claude Desktop (installed in nixos/workstation.nix) reads extra Electron flags from here.
-  # Same colour fix as VS Code: stay on Wayland but skip Chromium's colour management.
-  xdg.configFile."claude-desktop-flags.conf".text = ''
-    --disable-features=WaylandWpColorManagerV1
-  '';
-
   # Tuta's "integrate into desktop" writes its own launcher in ~/.local/share/applications that
   # runs the raw AppImage binary, which can't start outside the Nix wrapper ("won't launch"),
   # and hides the Nix launcher. Listing that binary in Tuta's own opt-out file stops the prompt.
