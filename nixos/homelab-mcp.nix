@@ -119,7 +119,10 @@ in
       ];
       NoNewPrivileges = true;
       PrivateTmp = true;
-      ProtectKernelTunables = true;
+      # No ProtectKernelTunables: with it, nix can't set up the user namespace
+      # its sandbox needs and run_check's builds fail with "this system does not
+      # support the kernel namespaces that are required for sandboxing"
+      # (bisected 2026-12-31). Everything else here stays on.
       RestrictAddressFamilies = [
         "AF_INET"
         "AF_INET6"
