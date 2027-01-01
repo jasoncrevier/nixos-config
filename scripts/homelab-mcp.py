@@ -327,6 +327,42 @@ def _dump_ledger(data):
     return "\n".join(out) + "\n"
 
 
+def _recount(data):
+    """Keep the ledger's summary counts in step with its items."""
+    items = data["items"]
+    data["counts"] = {
+        "total": len(items),
+        "open": sum(1 for i in items if i["status"] == "open"),
+        "done": sum(1 for i in items if i["status"] == "done"),
+    }
+
+
+def _host_list(hosts):
+    return [h.strip() for h in hosts.split(",") if h.strip()]
+
+
+def _ledger_for_write():
+    """Refresh the homelab-notes clone and load the ledger for a change."""
+    repo = "homelab-notes"
+    if _git(repo, "status", "--porcelain"):
+        raise ValueError("clone is dirty; call sync_clone first")
+    _git(repo, "fetch", "--prune", "origin")
+    _git(repo, "reset", "--hard", "origin/main")
+    p, data = _ledger()
+    return repo, p, data
+
+
+def _commit_ledger(repo, p, data, message):
+    _recount(data)
+    p.write_text(_dump_ledger(data))
+    _git(repo, "add", "punch-list.json")
+    _git(repo, "-c", "user.name=homelab-mcp",
+         "-c", "user.email=homelab-mcp@nix-server",
+         "commit", "-m", message)
+    _git(repo, "push", "origin", "main")
+    return _git(repo, "log", "-1", "--oneline")
+
+
 @mcp.tool()
 def read_punch_list(status: str = "open", host: str = "", priority: str = "",
                     item: str = "") -> str:
@@ -355,24 +391,21 @@ def read_punch_list(status: str = "open", host: str = "", priority: str = "",
 @mcp.tool()
 def update_punch_item(item: str, note: str = "", status: str = "",
                       priority: str = "", notes_find: str = "",
-                      notes_replace: str = "") -> str:
-    """Change one punch-list item (note / status / priority / notes edit),
-    commit to main and push.
+                      notes_replace: str = "", title: str = "",
+                      hosts: str = "", area: str = "") -> str:
+    """Change one punch-list item (title / hosts / area / status / priority /
+    notes), commit to main and push.
 
-    The only write path into homelab-notes. The deploy key has write access to
-    that one repo, so the ledger is updated in place instead of being staged
-    on a branch. `note` appends a dated paragraph. notes_find/notes_replace
-    replace one exact, unique substring of the item's existing notes and are
-    applied before any appended note, so the new paragraph is never touched;
-    notes_replace may be empty to delete the matched text.
+    The ledger's write path, together with add_punch_item and
+    delete_punch_item. The deploy key has write access to homelab-notes, so
+    the ledger is updated in place instead of being staged on a branch.
+    `note` appends a dated paragraph. notes_find/notes_replace replace one
+    exact, unique substring of the item's existing notes and are applied
+    before any appended note, so the new paragraph is never touched;
+    notes_replace may be empty to delete the matched text. `hosts` replaces
+    the item's host list and is comma-separated.
     """
-    repo = "homelab-notes"
-    if _git(repo, "status", "--porcelain"):
-        raise ValueError("clone is dirty; call sync_clone first")
-    _git(repo, "fetch", "--prune", "origin")
-    _git(repo, "reset", "--hard", "origin/main")
-
-    p, data = _ledger()
+    repo, p, data = _ledger_for_write()
     ids = [i["id"] for i in data["items"]]
     target = next((i for i in data["items"] if i["id"] == item), None)
     if target is None:
@@ -393,6 +426,17 @@ def update_punch_item(item: str, note: str = "", status: str = "",
             raise ValueError("priority must be now, next or someday")
         target["priority"] = priority
         changes.append(f"priority {priority}")
+    if title:
+        if not title.strip():
+            raise ValueError("title must not be empty")
+        target["title"] = title.strip()
+        changes.append("title")
+    if hosts:
+        target["hosts"] = _host_list(hosts)
+        changes.append("hosts")
+    if area:
+        target["area"] = area.strip()
+        changes.append("area")
     if notes_find:
         notes = target.get("notes", "")
         n = notes.count(notes_find)
@@ -409,24 +453,80 @@ def update_punch_item(item: str, note: str = "", status: str = "",
         target["notes"] = (target.get("notes", "") + f"\n\n{stamp}: {note}").strip()
         changes.append("note")
     if not changes:
-        raise ValueError("nothing to change: pass note, status, priority "
-                         "and/or notes_find/notes_replace")
+        raise ValueError("nothing to change: pass note, status, priority, "
+                         "title, hosts, area and/or notes_find/notes_replace")
 
     # belt and braces: a bug here must not lose items
     if [i["id"] for i in data["items"]] != ids:
         raise ValueError("item ids would change; refusing")
 
-    p.write_text(_dump_ledger(data))
-    _git(repo, "add", "punch-list.json")
-    _git(repo, "-c", "user.name=homelab-mcp",
-         "-c", "user.email=homelab-mcp@nix-server",
-         "commit", "-m", f"punch list: {item} — " + ", ".join(changes))
-    _git(repo, "push", "origin", "main")
-    out = _git(repo, "log", "-1", "--oneline")
+    out = _commit_ledger(repo, p, data,
+                         f"punch list: {item} — " + ", ".join(changes))
     _audit("update_punch_item", {"item": item, "status": status,
                                  "priority": priority, "note": bool(note),
-                                 "notes_edit": bool(notes_find)}, out)
+                                 "notes_edit": bool(notes_find),
+                                 "title": bool(title), "hosts": bool(hosts),
+                                 "area": bool(area)}, out)
     return f"committed and pushed: {out}"
+
+
+@mcp.tool()
+def add_punch_item(title: str, hosts: str = "", area: str = "",
+                   priority: str = "", notes: str = "") -> str:
+    """Add a new open punch-list item (dated today), commit to main and push.
+
+    Takes the next free id (pl-NNN). `hosts` is comma-separated. priority is
+    now, next, someday or empty for none; area is free text.
+    """
+    title = title.strip()
+    if not title:
+        raise ValueError("title must not be empty")
+    if priority and priority not in ("now", "next", "someday"):
+        raise ValueError("priority must be now, next or someday")
+
+    repo, p, data = _ledger_for_write()
+    nums = [
+        int(i["id"][3:]) for i in data["items"]
+        if i["id"].startswith("pl-") and i["id"][3:].isdigit()
+    ]
+    new_id = f"pl-{max(nums, default=0) + 1:03d}"
+    data["items"].append({
+        "id": new_id,
+        "title": title,
+        "status": "open",
+        "priority": priority or None,
+        "area": area.strip() or None,
+        "hosts": _host_list(hosts),
+        "added": time.strftime("%Y-%m-%d"),
+        "done": None,
+        "notes": notes.strip(),
+    })
+    out = _commit_ledger(repo, p, data,
+                         f"punch list: add {new_id} — {title[:70]}")
+    _audit("add_punch_item", {"title": title[:70], "hosts": hosts,
+                              "area": area, "priority": priority}, out)
+    return f"added {new_id}: {title}\ncommitted and pushed: {out}"
+
+
+@mcp.tool()
+def delete_punch_item(item: str) -> str:
+    """Delete one punch-list item, commit to main and push.
+
+    The removed line stays in homelab-notes' history (the previous commit), so
+    a deletion can be undone with git; the audit log keeps the title.
+    """
+    repo, p, data = _ledger_for_write()
+    target = next((i for i in data["items"] if i["id"] == item), None)
+    if target is None:
+        raise ValueError(f"no item {item!r}")
+    data["items"].remove(target)
+    if any(i["id"] == item for i in data["items"]):
+        raise ValueError("delete went wrong; refusing")
+    out = _commit_ledger(
+        repo, p, data, f"punch list: delete {item} — {target['title'][:70]}")
+    _audit("delete_punch_item", {"item": item},
+           f"{item}: {target['title'][:80]} | {out}")
+    return f"deleted {item} ({target['title']})\ncommitted and pushed: {out}"
 
 
 # ---------------------------------------------------------------- commands
