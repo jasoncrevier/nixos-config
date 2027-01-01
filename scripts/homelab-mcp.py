@@ -22,6 +22,7 @@ from pathlib import Path
 
 import uvicorn
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import PlainTextResponse
 
@@ -43,6 +44,17 @@ HOSTS = {"grunt", "nix-server", "office", "thinkpad", "surface"}
 SECRET_RE = re.compile(r"(^|/)(\.sops\.ya?ml|[^/]*secrets[^/]*\.ya?ml)$")
 
 mcp = MCPServer("homelab")
+
+# Tools that only read. A host may run a tool marked readOnlyHint without asking
+# the user for every call; Open WebUI's artifact pages show such a tool as
+# "Reads only" instead of "Asks every time". The writing tools carry no
+# annotations and keep asking.
+READ_ONLY = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
 
 
 def _audit(tool, args, result):
@@ -99,7 +111,7 @@ def _git(repo, *args, check=True):
 # ---------------------------------------------------------------- reading
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def list_repos() -> str:
     """List the staging clones this service can see."""
     out = "\n".join(sorted(d.name for d in ROOT.iterdir() if (d / ".git").exists()))
@@ -107,7 +119,7 @@ def list_repos() -> str:
     return out
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def list_dir(repo: str, path: str = ".") -> str:
     """List a directory inside a staging clone."""
     p = _path(repo, path)
@@ -119,7 +131,7 @@ def list_dir(repo: str, path: str = ".") -> str:
     return out
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def read_file(repo: str, path: str, start_line: int = 1, end_line: int = 400) -> str:
     """Read lines from a text file in a staging clone."""
     lines = _path(repo, path).read_text(errors="replace").splitlines()
@@ -130,7 +142,7 @@ def read_file(repo: str, path: str, start_line: int = 1, end_line: int = 400) ->
     return out
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def grep(repo: str, pattern: str, path: str = ".") -> str:
     """Regex search across a staging clone (skips .git)."""
     rx = re.compile(pattern)
@@ -238,7 +250,7 @@ def sync_clone(repo: str) -> str:
 # ---------------------------------------------------------------- git
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def git_status(repo: str) -> str:
     """Show status and current branch of a staging clone."""
     out = _git(repo, "status", "--short", "--branch")
@@ -246,7 +258,7 @@ def git_status(repo: str) -> str:
     return out
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def git_log(repo: str, n: int = 15) -> str:
     """Recent commits in a staging clone."""
     out = _git(repo, "log", f"-{n}", "--oneline", "--decorate")
@@ -254,7 +266,7 @@ def git_log(repo: str, n: int = 15) -> str:
     return out
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def git_diff(repo: str, ref: str = "HEAD") -> str:
     """Diff of the working tree, or of a branch, against a ref."""
     out = _git(repo, "diff", ref)
@@ -262,7 +274,7 @@ def git_diff(repo: str, ref: str = "HEAD") -> str:
     return out or "(no differences)"
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def list_staged_branches(repo: str) -> str:
     """Agent branches awaiting review, oldest first."""
     out = _git(repo, "branch", "--list", "agent/*", "--sort=-committerdate",
@@ -363,7 +375,7 @@ def _commit_ledger(repo, p, data, message):
     return _git(repo, "log", "-1", "--oneline")
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def read_punch_list(status: str = "open", host: str = "", priority: str = "",
                     item: str = "") -> str:
     """Read the punch-list ledger. Pass item="pl-112" for one item in full."""
