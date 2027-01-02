@@ -3,7 +3,7 @@
 # - Only the tools in ALLOWED_TOOLS exist. Upstream's MCP_DISABLED_TOOLS is a denylist, so a
 #   new version could bring write tools it doesn't name. Here anything not listed is removed.
 #   The list is calendar reads plus create/update event (Meal planner slots on the shared
-#   'Sian & Jason' calendar). Deletes, meeting/attendee tools, bulk operations, calendar
+#   calendar). Deletes, meeting/attendee tools, bulk operations, calendar
 #   management and todo writes stay out. create/update still accept attendees and
 #   reminder_email arguments; the planner's prompt forbids using them.
 # - Every request needs "Authorization: Bearer <MCP_ACCESS_TOKEN>". With the Nextcloud login in
