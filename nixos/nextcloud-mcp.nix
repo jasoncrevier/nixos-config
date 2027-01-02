@@ -1,6 +1,7 @@
 # Nextcloud MCP server (github.com/cbcoutinho/nextcloud-mcp-server) for Open WebUI (ai.nix):
-# lets models there look up calendar events and to-dos, and nothing else. Read-only: the
-# wrapper (scripts/nextcloud-mcp-readonly.py) drops every tool that isn't on its list.
+# lets models there look up calendar events and to-dos, and create/update events (Meal
+# planner slots on the shared calendar). The wrapper (scripts/nextcloud-mcp-readonly.py)
+# drops every tool that isn't on its list: no deletes, no attendee or bulk tools.
 #
 # Separate from the server behind Claude's connector, which doesn't run on this machine.
 #
